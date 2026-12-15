@@ -762,6 +762,43 @@ async fn a_guests_cart_belongs_to_the_shop_it_was_made_in() {
 
 #[cfg(feature = "organization")]
 #[tokio::test]
+async fn a_login_merges_each_shops_guest_cart_at_that_shop() {
+    let shops = shops().await;
+    let app = &shops.apps[0];
+    let _shirt = Item::new("shops-login-shirt", "Shirt", usd("19.00"));
+    let mut guest = app.post("/shops/1/shops-login-shirt").await;
+    for _ in 0..2 {
+        guest = (app.post("/shops/2/shops-login-shirt"))
+            .with_cookies_from(&guest)
+            .await;
+    }
+    let token = token_of(&guest);
+
+    let bow = (app.post("/shops/1/none"))
+        .with_cookies_from(&guest)
+        .acting_as(&user(1))
+        .await;
+    assert!(bow.text().ends_with(" 1 USD"), "{}", bow.text());
+    bow.assert_session_has(TOKEN, &token);
+    let leith = (app.post("/shops/2/none"))
+        .with_cookies_from(&bow)
+        .acting_as(&user(1))
+        .await;
+    assert!(leith.text().ends_with(" 2 USD"), "{}", leith.text());
+    leith.assert_session_missing(TOKEN);
+    let guests = shops
+        .on(0, async || {
+            let guests = Cart::query().filter(Cart::user_id.is_null()).count();
+            laravel_organization::without_organization_scope(guests)
+                .await
+                .unwrap()
+        })
+        .await;
+    assert_eq!(guests, 0);
+}
+
+#[cfg(feature = "organization")]
+#[tokio::test]
 async fn prune_deletes_every_shops_old_carts() {
     let shops = shops().await;
     let shirt = Item::new("shops-prune-shirt", "Shirt", usd("1.00"));

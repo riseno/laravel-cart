@@ -22,6 +22,8 @@ impl Cart {
     /// are dropped past 250, and an empty user cart takes the guest's currency and codes. With
     /// `inventory`, the guest's holds are given back and the lines lowered to the stock left,
     /// newest first. A merge that fails is logged at `warn` and tried again on the next request.
+    /// With `organization`, each shop's guest cart is merged on the user's first call there: the
+    /// session keeps the guest's token until no shop has a cart of it.
     ///
     /// ```no_run
     /// use laravel::http::Json;
@@ -62,20 +64,19 @@ impl Cart {
         if cart.id == 0 {
             cart.currency = currency;
         }
-        let Some(guest) = guest else {
-            if token.is_some() {
-                visitor.session.forget(TOKEN);
-            }
-            return Ok(cart);
-        };
-        match cart.merge(guest.id).await {
-            Ok(()) => visitor.session.forget(TOKEN),
-            Err(error) => tracing::warn!(
+        if let Some(guest) = guest
+            && let Err(error) = cart.merge(guest.id).await
+        {
+            tracing::warn!(
                 cart = cart.id,
                 guest = guest.id,
                 %error,
                 "the guest's cart wasn't merged into their user's: it's kept, to merge on their next request"
-            ),
+            );
+        } else if let Some(token) = token
+            && !open_anywhere(&token).await?
+        {
+            visitor.session.forget(TOKEN);
         }
         Ok(cart)
     }
@@ -172,4 +173,16 @@ impl Cart {
         })
         .await
     }
+}
+
+/// Whether guest token `token` has an open cart in any organization: the session keeps it until
+/// none has, so each shop merges its own on the user's first request there.
+async fn open_anywhere(token: &str) -> laravel::Result<bool> {
+    let open = Cart::query()
+        .filter(Cart::open_key.eq(guest_key(token)))
+        .exists();
+    #[cfg(feature = "organization")]
+    return laravel_organization::without_organization_scope(open).await;
+    #[cfg(not(feature = "organization"))]
+    open.await
 }
