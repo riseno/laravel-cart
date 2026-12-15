@@ -11,9 +11,11 @@ pub(crate) mod organization;
 use crate::Cart;
 
 /// What the siblings do after a change to `cart`'s lines, in its transaction, with its lines
-/// loaded: an error rolls the change back.
-// ponytail: nothing yet; step 3 holds the lines' stock here.
-#[allow(clippy::unused_async, reason = "step 3 awaits the holds here")]
-pub(crate) async fn lines_changed(_cart: &Cart) -> laravel::Result<()> {
+/// loaded: an error rolls the change back. With `inventory`, the cart holds its lines' stock.
+pub(crate) async fn lines_changed(cart: &Cart) -> laravel::Result<()> {
+    #[cfg(feature = "inventory")]
+    inventory::hold_lines(cart).await?;
+    #[cfg(not(feature = "inventory"))]
+    let _ = cart;
     Ok(())
 }
