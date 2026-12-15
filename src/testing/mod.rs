@@ -1,5 +1,7 @@
 //! [`Item`], a buyable for tests.
 
+mod assertions;
+
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 

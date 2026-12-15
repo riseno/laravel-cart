@@ -85,8 +85,12 @@ impl CartLine {
 /// The key of `options`, a SHA-256 of their JSON, so the unique index of one buyable's line in a
 /// cart is short however many options it has.
 pub(crate) fn options_key(options: &BTreeMap<String, String>) -> String {
-    let json = serde_json::to_string(options).unwrap_or_default();
-    Sha256::digest(json)
+    sha256_hex(serde_json::to_string(options).unwrap_or_default())
+}
+
+/// The SHA-256 of `text`, in hex.
+pub(crate) fn sha256_hex(text: impl AsRef<[u8]>) -> String {
+    Sha256::digest(text)
         .iter()
         .fold(String::with_capacity(64), |mut hex, byte| {
             let _ = write!(hex, "{byte:02x}");

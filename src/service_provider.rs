@@ -1,18 +1,21 @@
 use std::fmt;
 
+use laravel::auth::Authenticatable;
 use laravel::config::{Config, Env, Section};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::http::{IntoResponse, Json};
 
+use crate::http::{Logins, Visitors, login};
 use crate::models::{Buyables, Lookup, lookup};
 use crate::{Buyable, Error};
 
 laravel::db::migrations!(pub(crate) fn migrations = "database/migrations");
 
-/// Registers carts: the `carts` and `cart_lines` migrations and the buyables reprice can find
-/// again, and renders the package's refusals as JSON for a request that expects it. Booting
-/// fails, with an error that names what to fix, for a setting out of range.
+/// Registers carts: the `carts` and `cart_lines` migrations, the buyables reprice can find again,
+/// the `web` middleware that finds [`Cart::current`](crate::Cart::current)'s visitor, and
+/// `cart:prune`, scheduled hourly; and renders the package's refusals as JSON for a request that
+/// expects it. Booting fails, with an error that names what to fix, for a setting out of range.
 ///
 /// ```no_run
 /// use laravel::Application;
@@ -26,6 +29,7 @@ laravel::db::migrations!(pub(crate) fn migrations = "database/migrations");
 #[derive(Clone, Default)]
 pub struct CartServiceProvider {
     buyables: Vec<(&'static str, Lookup)>,
+    login: Option<Logins>,
 }
 
 impl CartServiceProvider {
@@ -39,6 +43,7 @@ impl CartServiceProvider {
     pub const fn new() -> Self {
         Self {
             buyables: Vec::new(),
+            login: None,
         }
     }
 
@@ -82,6 +87,35 @@ impl CartServiceProvider {
         self.buyables.push((B::KIND, lookup::<B>));
         self
     }
+
+    /// The app's user type, the `U` of its `Auth<U>`, so [`Cart::current`](crate::Cart::current)
+    /// finds a logged-in user's cart, and merges their guest cart into it on login. Without it,
+    /// every visitor is a guest.
+    ///
+    /// ```
+    /// use laravel::auth::{Authenticatable, RememberToken};
+    /// use laravel::hash::PasswordHash;
+    /// use laravel::model::model;
+    /// use laravel_cart::prelude::*;
+    ///
+    /// #[model]
+    /// #[derive(Authenticatable)]
+    /// pub struct User {
+    ///     pub id: i64,
+    ///     pub email: String,
+    ///     #[serde(skip)]
+    ///     pub password: PasswordHash,
+    ///     #[serde(skip)]
+    ///     pub remember_token: Option<RememberToken>,
+    /// }
+    ///
+    /// let provider = CartServiceProvider::new().user::<User>();
+    /// ```
+    #[must_use]
+    pub fn user<U: Authenticatable>(mut self) -> Self {
+        self.login = Some(login::<U>);
+        self
+    }
 }
 
 impl fmt::Debug for CartServiceProvider {
@@ -90,6 +124,7 @@ impl fmt::Debug for CartServiceProvider {
         formatter
             .debug_struct("CartServiceProvider")
             .field("buyables", &kinds)
+            .field("user", &self.login.is_some())
             .finish()
     }
 }
@@ -115,6 +150,11 @@ impl ServiceProvider for CartServiceProvider {
                 .then(|| (status, Json(refusal.body())).into_response())
         });
         app.instance(Buyables::new(self.buyables.iter().copied()));
+        let login = self.login;
+        app.middleware().web(|web| {
+            web.append(Visitors { login });
+        });
+        crate::console::register(app);
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {

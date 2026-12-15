@@ -15,7 +15,7 @@ use crate::{Buyable, Buyables, CartLine, Error};
 
 const ATTEMPTS: u32 = 5;
 const MOST_UNITS: i64 = 1_000_000_000;
-const MOST_LINES: u64 = 250;
+pub(crate) const MOST_LINES: u64 = 250;
 const MOST_OPTIONS: usize = 20;
 const LONGEST_OPTION: usize = 255;
 
@@ -256,15 +256,14 @@ impl Cart {
         }
         let (cart_id, organization_id) = (self.id, current_organization());
         self.change(move || async move {
-            let updated = update!(CartLine::query().filter(
-                CartLine::id.eq(line)
-                    & CartLine::cart_id.eq(cart_id)
-                    & CartLine::organization_id.eq(organization_id)
-            ) {
+            let row = CartLine::id.eq(line)
+                & CartLine::cart_id.eq(cart_id)
+                & CartLine::organization_id.eq(organization_id);
+            let updated = update!(CartLine::query().filter(row.clone()) {
                 quantity,
             })
             .await?;
-            if updated == 0 {
+            if !found(updated, CartLine::query().filter(row)).await? {
                 return Err(Error::LineNotFound { line }.into());
             }
             Ok(())
@@ -382,15 +381,14 @@ impl Cart {
         let id = self.id;
         let (cart, value) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
             let organization_id = current_organization();
-            let locked = update!(Self::query().filter(
-                Self::id.eq(id)
-                    & Self::organization_id.eq(organization_id)
-                    & Self::checked_out_at.is_null()
-            ) {
+            let open = Self::id.eq(id)
+                & Self::organization_id.eq(organization_id)
+                & Self::checked_out_at.is_null();
+            let locked = update!(Self::query().filter(open.clone()) {
                 updated_at: laravel::now(),
             })
             .await?;
-            if locked == 0 {
+            if !found(locked, Self::query().filter(open)).await? {
                 return Err(Error::Closed.into());
             }
             let value = work().await?;
@@ -533,9 +531,16 @@ impl<'a, B: Buyable> IntoFuture for PendingAdd<'a, B> {
     }
 }
 
+/// Whether an update that counted `changed` rows found any of `rows`. MySQL counts the rows an
+/// update changed, not the rows it matched, so one that writes what's there, as a clock that
+/// hasn't moved since the last change does, counts 0, though it locks the rows all the same.
+pub(crate) async fn found<M>(changed: u64, rows: db::Builder<M>) -> laravel::Result<bool> {
+    Ok(changed > 0 || rows.exists().await?)
+}
+
 /// A new cart's currency outside a request: `CURRENCY_DEFAULT`, or US dollars without
 /// laravel-currency's provider.
-fn default_currency() -> Result<Currency, Error> {
+pub(crate) fn default_currency() -> Result<Currency, Error> {
     let code = laravel::config()
         .get::<CurrencyConfig>()
         .map_or_else(|| "USD".to_owned(), |config| config.default.clone());
