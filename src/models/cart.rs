@@ -63,6 +63,10 @@ pub struct Cart {
     pub(crate) shipping_address: Option<Json<serde_json::Value>>,
     /// With `shipping`: the chosen option's id.
     pub shipping_option: Option<String>,
+    /// With `shipping`: the chosen option's provider, carrier and service, to find it again in
+    /// a new quote.
+    #[serde(skip)]
+    pub(crate) shipping_service: Option<Json<serde_json::Value>>,
     /// When it was checked out; a checked-out cart doesn't change.
     pub checked_out_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -125,6 +129,7 @@ impl Cart {
                 codes: Json(Vec::new()),
                 shipping_address: None,
                 shipping_option: None,
+                shipping_service: None,
                 checked_out_at: None,
                 created_at: now,
                 updated_at: now,
@@ -421,7 +426,7 @@ impl Cart {
                 .await?
                 .ok_or(Error::Closed)?;
             cart.load_lines().await?;
-            integrations::lines_changed(&cart).await?;
+            integrations::lines_changed(&mut cart).await?;
             Ok((cart, value))
         })
         .await?;

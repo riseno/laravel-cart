@@ -24,8 +24,8 @@ The first version.
   variant's line is titled with its product's title, then its own: `T-shirt / M / Red`.
 - `discount`: `cart.apply_code`, which takes off the codes it displaces, `remove_code` and
   `pricing`; checkout takes off a code that stops applying.
-- `shipping`: `cart.ship_to`, `address`, `shipping_options` and `choose_shipping`; checkout
-  refuses an address with no option chosen.
+- `shipping`: `cart.ship_to`, `address`, `shipping_options` and `choose_shipping`, whose service
+  is found again when the lines change; checkout refuses an address with no option chosen.
 - `organization`: each organization's carts are its own.
 
 Not in this version: tax, named carts and wishlists, events, and carts for API clients, found by a

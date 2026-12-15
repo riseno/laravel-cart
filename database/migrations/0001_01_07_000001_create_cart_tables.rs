@@ -16,6 +16,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.json("codes");
             table.json("shipping_address").nullable();
             table.string("shipping_option").nullable();
+            table.json("shipping_service").nullable();
             table.timestamp("checked_out_at").nullable();
             table.timestamps();
             table.unique(["organization_id", "open_key"]);

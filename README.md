@@ -356,8 +356,9 @@ println!("{} to pay", cart.totals().await?.total);        // with the option's p
 ```
 
 - The options are quoted for the lines, their weights, the address and the subtotal. A new
-  address clears the chosen option; a change to the lines can make it gone, and the totals then
-  have no shipping, so choose again.
+  address clears the chosen option. A change to the lines quotes again and keeps the chosen
+  service, with its new id in `cart.shipping_option` and its new price in the totals, or clears
+  it when that service isn't offered any more.
 - `shipping_options()` without an address is `Invalid` ("Add a shipping address first."), and
   without a line too ("Add an item to your cart first.").
 - With `discount`, a free shipping code ships free.

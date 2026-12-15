@@ -172,10 +172,11 @@ others. A price in another currency than the cart's is `Money`, and one below ze
 line merged in on another server is checked too. It checks, in order: the cart is still open
 (`Closed`); each line's buyable is there (`Unavailable`) and at the line's price (`PricesChanged`,
 with the new prices saved); the cart has lines (`Empty`); with `discount`, each code still applies
-(its error, and the code taken off); with `shipping`, an address has an option chosen
-(`ShippingNotChosen`). Then it holds its stock again with `inventory`, closes the cart, prices
-it, quotes the chosen option again with `shipping` (`OptionGone`), and calls the closure. An
-error from the closure rolls it all back.
+(its error, and the code taken off). Then it holds its stock again with `inventory`, and with
+`shipping` finds the chosen option again for the lines as they're saved, and checks that an
+address has an option chosen (`ShippingNotChosen`). It closes the cart, prices it, quotes the
+chosen option again with `shipping` (`OptionGone`), and calls the closure. An error from the
+closure rolls it all back.
 
 ## Stock
 
@@ -232,8 +233,9 @@ With `shipping`:
 
 - `shipping_options()` is `Invalid` without an address ("Add a shipping address first.") and
   without a line ("Add an item to your cart first.").
-- A change to the lines can make the chosen option gone: `totals()` then has no shipping, and
-  checkout is `OptionGone`.
+- A change to the lines quotes again and finds the chosen option by its provider, carrier and
+  service: its new id is saved in `cart.shipping_option`, and `totals()` has its new price. It's
+  cleared when that service isn't offered any more, and kept when the quote fails.
 - A cart with an address checks out only with an option chosen: `ShippingNotChosen` otherwise,
   such as after a new `ship_to`.
 
@@ -323,6 +325,7 @@ developer and says what to do; `message()` is for the customer; `code()` is the 
 | `codes` | json | |
 | `shipping_address` | json, nullable | |
 | `shipping_option` | string, nullable | |
+| `shipping_service` | json, nullable | the chosen option's provider, carrier and service |
 | `checked_out_at` | timestamp, nullable | |
 | `created_at`, `updated_at` | timestamps | `updated_at` indexed |
 

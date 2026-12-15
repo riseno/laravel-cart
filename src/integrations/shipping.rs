@@ -34,6 +34,7 @@ impl Cart {
             update!(Self::query().filter(Self::id.eq(id) & Self::organization_id.eq(organization_id)) {
                 shipping_address: address,
                 shipping_option: None,
+                shipping_service: None,
             })
             .await?;
             Ok(())
@@ -116,8 +117,9 @@ impl Cart {
     }
 
     /// Chooses option `id` of [`shipping_options`](Self::shipping_options), found in a fresh
-    /// quote, and saves it: awaited, it's the option. A change to the lines or the address makes
-    /// it gone, so choose again then.
+    /// quote, and saves it: awaited, it's the option. A new address clears it. A change to the
+    /// lines finds it again by its provider, carrier and service in a new quote, and saves its
+    /// new id, or clears it when that service isn't offered any more.
     ///
     /// ```no_run
     /// use laravel_cart::prelude::*;
@@ -140,9 +142,11 @@ impl Cart {
             }
         })?;
         let (organization_id, id) = (current_organization(), option.id.clone());
+        let service = Json(service(&option));
         self.change(move |cart| async move {
             update!(Self::query().filter(Self::id.eq(cart) & Self::organization_id.eq(organization_id)) {
                 shipping_option: id,
+                shipping_service: service,
             })
             .await?;
             Ok(())
@@ -167,16 +171,65 @@ impl Cart {
         Ok(Some(shipment))
     }
 
-    /// The chosen option, found in a fresh quote of `shipment`: `None` when none is chosen, or
-    /// it's gone.
+    /// The chosen option, found by its service in a fresh quote of `shipment`: `None` when none
+    /// is chosen, or it's gone.
     pub(crate) async fn chosen_shipping(
         &self,
         shipment: Option<&Shipment>,
     ) -> laravel::Result<Option<ShippingOption>> {
-        let (Some(id), Some(shipment)) = (&self.shipping_option, shipment) else {
+        let (Some(chosen), Some(shipment)) = (&self.shipping_service, shipment) else {
             return Ok(None);
         };
-        Ok(Shipping::quote(shipment).await?.find(id).cloned())
+        let quotes = Shipping::quote(shipment).await?;
+        Ok((quotes.options.into_iter()).find(|option| service(option) == chosen.0))
+    }
+
+    /// Finds the chosen option again in a quote of the lines as they are, a new shipment with
+    /// new ids, and saves its id, or clears it when its service isn't offered any more. A quote
+    /// that fails keeps it, and a cart with no lines has nothing to quote.
+    pub(crate) async fn refind_shipping(&mut self) -> laravel::Result<()> {
+        if self.shipping_service.is_none() {
+            return Ok(());
+        }
+        let Some(shipment) = self.shipment_for(false)? else {
+            return Ok(());
+        };
+        let found = match self.chosen_shipping(Some(&shipment)).await {
+            Ok(found) => found,
+            Err(error)
+                if matches!(
+                    error.downcast_ref(),
+                    Some(laravel_shipping_calculator::Error::NoOptions { .. })
+                ) =>
+            {
+                None
+            }
+            Err(error) => {
+                tracing::warn!(cart = self.id, %error, "the chosen shipping option wasn't quoted again for the new lines: it's kept");
+                return Ok(());
+            }
+        };
+        let id = found.map(|option| option.id);
+        if id == self.shipping_option {
+            return Ok(());
+        }
+        let row = Self::query()
+            .filter(Self::id.eq(self.id) & Self::organization_id.eq(self.organization_id));
+        if let Some(id) = &id {
+            update!(row {
+                shipping_option: id
+            })
+            .await?;
+        } else {
+            update!(row {
+                shipping_option: None,
+                shipping_service: None,
+            })
+            .await?;
+            self.shipping_service = None;
+        }
+        self.shipping_option = id;
+        Ok(())
     }
 
     /// Why the cart has no shipment to quote.
@@ -193,6 +246,13 @@ impl Cart {
             )
         }
     }
+}
+
+/// What an option's id is made of besides the shipment: its provider, its carrier, and its code,
+/// else its service.
+fn service(option: &ShippingOption) -> serde_json::Value {
+    let service = option.code.as_deref().unwrap_or(&option.service);
+    serde_json::json!([option.provider, option.carrier, service])
 }
 
 #[cfg(test)]

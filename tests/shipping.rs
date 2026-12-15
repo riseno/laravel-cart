@@ -7,7 +7,9 @@ mod common;
 
 use common::{Cluster, cluster_of, error, usd};
 use laravel_cart::prelude::*;
-use laravel_shipping_calculator::{Address, ShippingServiceProvider, Weight};
+use laravel_shipping_calculator::{
+    Address, Shipping, ShippingOption, ShippingServiceProvider, Weight,
+};
 
 /// `n` servers quoting with the `fake` driver: Standard at 5.00 and Express at 15.00. With
 /// `discount`, laravel-discount prices the cart.
@@ -121,7 +123,7 @@ async fn a_cart_keeps_its_address_and_the_option_chosen() {
 }
 
 #[tokio::test]
-async fn a_change_to_the_lines_makes_the_chosen_option_gone() {
+async fn a_change_to_the_lines_keeps_the_chosen_service_while_its_offered() {
     let cluster = shop(1).await;
     let shirt = Item::new("regone-shirt", "Shirt", usd("19.00")).weight_grams(200);
     cluster
@@ -131,32 +133,41 @@ async fn a_change_to_the_lines_makes_the_chosen_option_gone() {
             cart.ship_to(Address::new("GB")).await.unwrap();
             let standard = cart.shipping_options().await.unwrap().options[0].clone();
             cart.choose_shipping(&standard.id).await.unwrap();
-            assert_eq!(cart.totals().await.unwrap().shipping, Some(usd("5.00")));
 
             cart.set_quantity(line.id, 3).await.unwrap();
-            let totals = cart.totals().await.unwrap();
-            assert_eq!((totals.shipping, totals.total), (None, usd("57.00")));
-            let refused = cart.checkout(async |_| -> laravel::Result<()> {
-                panic!("a gone option doesn't reach f")
-            });
-            let refused = refused.await.unwrap_err();
-            assert!(matches!(
-                shipping_error(&refused),
-                laravel_shipping_calculator::Error::OptionGone { option } if *option == standard.id
-            ));
+            let requoted = cart.shipping_options().await.unwrap().options[0].clone();
+            assert_eq!(requoted.service, "Standard");
+            assert_ne!(requoted.id, standard.id, "a new shipment, a new id");
+            assert_eq!(cart.shipping_option.as_ref(), Some(&requoted.id));
             let saved = Cart::for_user(1).await.unwrap();
-            assert_eq!(saved.id, cart.id, "the checkout rolled back");
-            assert!(saved.checked_out_at.is_none());
+            assert_eq!(saved.shipping_option.as_ref(), Some(&requoted.id));
+            let totals = cart.totals().await.unwrap();
+            assert_eq!(
+                (totals.shipping, totals.total),
+                (Some(usd("5.00")), usd("62.00"))
+            );
 
-            let standard = cart.shipping_options().await.unwrap().options[0].clone();
-            cart.choose_shipping(&standard.id).await.unwrap();
+            Shipping::fake().await.respond(
+                "fake",
+                [ShippingOption::new("Express", usd("15.00")).carrier("Fake")],
+            );
+            cart.set_quantity(line.id, 2).await.unwrap();
+            assert_eq!(cart.shipping_option, None, "Standard isn't offered");
+            assert_eq!(Cart::for_user(1).await.unwrap().shipping_option, None);
+            assert_eq!(cart.totals().await.unwrap().shipping, None);
+            let refused = cart.checkout(async |_| -> laravel::Result<()> {
+                panic!("a cart with no option doesn't reach f")
+            });
+            assert!(refused.await.unwrap_err().is_shipping_not_chosen());
+
+            let express = cart.shipping_options().await.unwrap().options[0].clone();
+            cart.choose_shipping(&express.id).await.unwrap();
             let checkout = cart
                 .checkout(async |checkout: Checkout| Ok(checkout))
                 .await
                 .unwrap();
-            assert_eq!(checkout.shipping, Some(standard));
-            assert_eq!(checkout.shipment.unwrap().lines[0].quantity, 3);
-            assert_eq!(checkout.totals.total, usd("62.00"));
+            assert_eq!(checkout.shipping, Some(express));
+            assert_eq!(checkout.totals.total, usd("53.00"));
         })
         .await;
 }

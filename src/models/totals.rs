@@ -104,8 +104,8 @@ pub struct Checkout {
 
 impl Cart {
     /// What the cart costs: its subtotal; with `discount`, less what laravel-discount takes off;
-    /// and with `shipping`, plus the chosen option's price, quoted again. A change to the lines
-    /// can make the option gone: the totals then have no shipping, so choose again.
+    /// and with `shipping`, plus the chosen option's price, quoted again: none when its service
+    /// isn't offered any more.
     ///
     /// ```no_run
     /// use laravel_cart::prelude::*;
@@ -230,11 +230,11 @@ impl Cart {
                     return Ok((cart, Err(refused)));
                 }
             }
+            integrations::lines_changed(&mut cart).await?;
             #[cfg(feature = "shipping")]
             if cart.shipping_address.is_some() && cart.shipping_option.is_none() {
                 return Err(Error::ShippingNotChosen.into());
             }
-            integrations::lines_changed(&cart).await?;
             let now = laravel::now();
             cart.checked_out_at = Some(now.timestamp());
             cart.open_key = None;

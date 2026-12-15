@@ -13,11 +13,14 @@ mod shipping;
 use crate::{Cart, Lowered};
 
 /// What the siblings do after a change to `cart`'s lines, in its transaction, with its lines
-/// loaded: an error rolls the change back. With `inventory`, the cart holds its lines' stock.
-pub(crate) async fn lines_changed(cart: &Cart) -> laravel::Result<()> {
+/// loaded: an error rolls the change back. With `inventory`, the cart holds its lines' stock;
+/// with `shipping`, it finds the chosen option again in a quote of the new lines.
+pub(crate) async fn lines_changed(cart: &mut Cart) -> laravel::Result<()> {
     #[cfg(feature = "inventory")]
     inventory::hold_lines(cart).await?;
-    #[cfg(not(feature = "inventory"))]
+    #[cfg(feature = "shipping")]
+    cart.refind_shipping().await?;
+    #[cfg(not(any(feature = "inventory", feature = "shipping")))]
     let _ = cart;
     Ok(())
 }
