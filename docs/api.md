@@ -173,8 +173,9 @@ line merged in on another server is checked too. It checks, in order: the cart i
 (`Closed`); each line's buyable is there (`Unavailable`) and at the line's price (`PricesChanged`,
 with the new prices saved); the cart has lines (`Empty`); with `discount`, each code still applies
 (its error, and the code taken off). Then it holds its stock again with `inventory`, and with
-`shipping` finds the chosen option again for the lines as they're saved, and checks that an
-address has an option chosen (`ShippingNotChosen`). It closes the cart, prices it, quotes the
+`shipping` finds the chosen option again for the lines as they're saved, and checks that a line
+with a weight has an address (`AddressMissing`) and an address has an option chosen
+(`ShippingNotChosen`). It closes the cart, prices it, quotes the
 chosen option again with `shipping` (`OptionGone`), and calls the closure. An error from the
 closure rolls it all back.
 
@@ -236,6 +237,8 @@ With `shipping`:
 - A change to the lines quotes again and finds the chosen option by its provider, carrier and
   service: its new id is saved in `cart.shipping_option`, and `totals()` has its new price. It's
   cleared when that service isn't offered any more, and kept when the quote fails.
+- A cart with a line with a weight checks out only with an address: `AddressMissing` otherwise.
+  A cart with no weight, such as of gift cards, checks out with no address.
 - A cart with an address checks out only with an option chosen: `ShippingNotChosen` otherwise,
   such as after a new `ship_to`.
 
@@ -286,6 +289,7 @@ developer and says what to do; `message()` is for the customer; `code()` is the 
 | `Empty` | `is_empty` | 422 | Your cart is empty. | Add a line before checkout |
 | `PricesChanged { changes }` | `is_prices_changed` | 409 | Some prices in your cart have changed. Please check them and try again. | Show the new prices, saved already, and check out again |
 | `Unavailable { line, title }` | `is_line_unavailable` | 409 | Shirt is no longer available. | Remove the line with `cart.remove(line)` |
+| `AddressMissing` | `is_address_missing` | 422 | Add a shipping address. | Add one with `cart.ship_to(address)` |
 | `ShippingNotChosen` | `is_shipping_not_chosen` | 422 | Choose how to ship your order. | Choose an option with `cart.choose_shipping(id)` |
 | `UnknownBuyable { kind }` | `is_unknown_buyable` | 500 | Your cart can't be checked right now. | Register the kind with `.buyable::<YourType>()` |
 | `Invalid { reason, message }` | `is_invalid_input` | 422 | the reason, such as "A quantity must be at least 1." | Give the argument the message names |

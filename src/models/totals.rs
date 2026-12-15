@@ -175,7 +175,8 @@ impl Cart {
     /// price moved, such as one merged in on another server, with the new prices saved, so check
     /// out again; [`Error::Unavailable`] for a buyable gone from the catalogue; with `discount`,
     /// laravel-discount's error of a code that doesn't apply any more, which is taken off; with
-    /// `shipping`, [`Error::ShippingNotChosen`] for an address with no option chosen, and
+    /// `shipping`, [`Error::AddressMissing`] for a line with a weight and no address,
+    /// [`Error::ShippingNotChosen`] for an address with no option chosen, and
     /// laravel-shipping-calculator's `OptionGone` when the chosen option isn't offered now;
     /// [`Error::Closed`] for a cart checked out already, such as on another server; and `f`'s.
     pub async fn checkout<T, F>(&mut self, f: F) -> laravel::Result<T>
@@ -232,8 +233,12 @@ impl Cart {
             }
             integrations::lines_changed(&mut cart).await?;
             #[cfg(feature = "shipping")]
-            if cart.shipping_address.is_some() && cart.shipping_option.is_none() {
-                return Err(Error::ShippingNotChosen.into());
+            match (&cart.shipping_address, &cart.shipping_option) {
+                (None, _) if cart.lines.iter().any(|line| line.weight_grams.is_some()) => {
+                    return Err(Error::AddressMissing.into());
+                }
+                (Some(_), None) => return Err(Error::ShippingNotChosen.into()),
+                _ => {}
             }
             let now = laravel::now();
             cart.checked_out_at = Some(now.timestamp());

@@ -363,7 +363,9 @@ println!("{} to pay", cart.totals().await?.total);        // with the option's p
   without a line too ("Add an item to your cart first.").
 - With `discount`, a free shipping code ships free.
 - Checkout quotes again, and is refused with `OptionGone` when the chosen option isn't offered now,
-  and with `ShippingNotChosen` for an address with no option chosen.
+  with `AddressMissing` ("Add a shipping address.") for a line with a weight and no address, and
+  with `ShippingNotChosen` for an address with no option chosen. A cart with no weight checks out
+  with no address.
 
 ## Hand it all to the order
 
@@ -426,8 +428,8 @@ match cart.set_quantity(line, 3).await {
 - A refusal is a `laravel::Error` carrying the package's `Error`. The `CartError` checks are in
   the prelude: `is_no_current_cart`, `is_line_not_found`, `is_closed`, `is_empty`,
   `is_prices_changed`, `is_line_unavailable`, `is_unknown_buyable`, `is_invalid_input`,
-  `is_misconfigured`, `is_money_refused` and, with `shipping`, `is_shipping_not_chosen`. `Error::from_laravel(&error)` gives the `Error`, for
-  its fields.
+  `is_misconfigured`, `is_money_refused` and, with `shipping`, `is_address_missing` and
+  `is_shipping_not_chosen`. `Error::from_laravel(&error)` gives the `Error`, for its fields.
 - Returned from a handler, a refusal answers 404 (a line not found), 409 (the cart as it is) or
   422 (an argument), and a JSON request gets `{"message", "error", ..}`: a plain `message` for the
   customer, the `error` code, and the fields, such as `PricesChanged`'s `changes`. The message for

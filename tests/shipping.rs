@@ -172,6 +172,37 @@ async fn a_change_to_the_lines_keeps_the_chosen_service_while_its_offered() {
         .await;
 }
 
+#[tokio::test]
+async fn a_weighed_line_checks_out_only_with_an_address() {
+    let cluster = shop(1).await;
+    let shirt = Item::new("unaddressed-shirt", "Shirt", usd("19.00")).weight_grams(220);
+    let card = Item::new("unaddressed-card", "Gift card", usd("10.00"));
+    cluster
+        .on(0, async || {
+            let mut shirts = Cart::for_user(1).await.unwrap();
+            shirts.add(&card, 1).await.unwrap();
+            shirts.add(&shirt, 1).await.unwrap();
+            let refused = shirts.checkout(async |_| -> laravel::Result<()> {
+                panic!("a shirt with nowhere to send it doesn't reach f")
+            });
+            let refused = refused.await.unwrap_err();
+            assert!(refused.is_address_missing(), "{refused}");
+            assert_eq!(error(&refused).message(), "Add a shipping address.");
+
+            let mut cards = Cart::for_user(2).await.unwrap();
+            cards.add(&card, 1).await.unwrap();
+            let checkout = cards
+                .checkout(async |checkout: Checkout| Ok(checkout))
+                .await
+                .unwrap();
+            assert_eq!(
+                (checkout.shipping, checkout.totals.total),
+                (None, usd("10.00"))
+            );
+        })
+        .await;
+}
+
 #[cfg(feature = "discount")]
 #[tokio::test]
 async fn a_free_shipping_code_ships_the_cart_free() {
