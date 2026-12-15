@@ -393,13 +393,14 @@ impl Cart {
                 .await
                 {
                     Ok(cart) => cart.id,
-                    // A locking read, as MySQL's snapshot predates the winner's row.
+                    // A locking read, as MySQL's snapshot predates the winner's row, for update,
+                    // as two shared locks waiting to update the row deadlock.
                     Err(error) if db::is_unique_violation(&error) => {
                         Self::query()
                             .filter(
                                 Self::organization_id.eq(organization_id) & Self::open_key.eq(key),
                             )
-                            .shared_lock()
+                            .lock_for_update()
                             .first()
                             .await?
                             .ok_or(error)?
