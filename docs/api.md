@@ -73,7 +73,7 @@ Application::configure().with_config(|config, _env| {     // src/app.rs, over th
 ```rust,ignore
 Cart::current() -> Cart                          // in a web request: the visitor's, merged in on login
 Cart::for_user(id: impl Display) -> Cart         // anywhere: the user's open cart, or a new one, unsaved
-cart.merged() -> Option<Merge>                   // what this request's merge on login changed
+cart.merged().await -> Option<Merge>            // what this request's merge on login changed
 
 cart.add(&buyable, quantity) -> CartLine         // a PendingAdd: .options([("size", "M")]) before the await
 cart.set_quantity(line, quantity) -> ()          // 0 removes the line

@@ -7,7 +7,7 @@ that hands the cart to your order once, changed safely from many servers at once
 ## At a glance
 
 ```toml
-laravel-cart = { git = "https://github.com/riseno/laravel-cart", rev = "<commit>" }   # features: inventory, discount, shipping, organization
+laravel-cart = "0.1"   # features: inventory, discount, shipping, organization
 ```
 
 ```rust,no_run
@@ -64,11 +64,9 @@ Every type, method, error, setting and table is in the [reference](docs/api.md).
 
 ## Install
 
-0.1.0 isn't on crates.io yet: until it is, depend on a commit of the repository.
-
 ```toml
 [dependencies]
-laravel-cart = { git = "https://github.com/riseno/laravel-cart", rev = "<commit>" }
+laravel-cart = "0.1"
 # with stock, codes, shipping or shops: features = ["inventory", "discount", "shipping", "organization"]
 laravel-currency = "0.1"               # CurrencyServiceProvider, the visitor's currency (0.1.1)
 laravel-inventory = "0.1"              # with `inventory`: InventoryServiceProvider, Variant (0.1.0)

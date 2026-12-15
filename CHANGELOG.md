@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.1.0 (2026-12-15)
+## 0.1.0
 
-The first version.
+2026-12-15. The first version: shopping carts for Laravel Rust, a guest's by session and a user's
+by login, merged once on login and safe on any number of servers.
 
 - `Cart::current()` finds the visitor's cart, a guest's by a token in their session, and merges a
   guest's cart into their user's on login; `cart.merged()` says what that request's merge lowered
