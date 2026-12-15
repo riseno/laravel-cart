@@ -183,8 +183,8 @@ impl Buyable for Product {
         self.id.to_string()
     }
 
-    fn title(&self) -> String {
-        self.name.clone()
+    async fn title(&self) -> laravel::Result<String> {
+        Ok(self.name.clone())
     }
 
     async fn price(&self, currency: Currency) -> laravel::Result<Money> {

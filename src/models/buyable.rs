@@ -28,8 +28,8 @@ use crate::{Error, Item};
 ///         self.id.to_string()
 ///     }
 ///
-///     fn title(&self) -> String {
-///         format!("Ticket for {}", self.event)
+///     async fn title(&self) -> laravel::Result<String> {
+///         Ok(format!("Ticket for {}", self.event))
 ///     }
 ///
 ///     async fn price(&self, currency: Currency) -> laravel::Result<Money> {
@@ -50,7 +50,7 @@ pub trait Buyable: Send + Sync + Sized + 'static {
     fn buyable_id(&self) -> String;
 
     /// What the customer sees on the line.
-    fn title(&self) -> String;
+    fn title(&self) -> impl Future<Output = laravel::Result<String>> + Send;
 
     /// Its SKU, kept on the line; its id by default.
     fn sku(&self) -> String {
@@ -111,7 +111,7 @@ impl Snapshot {
         }
         Ok(Self {
             id: buyable.buyable_id(),
-            title: buyable.title(),
+            title: buyable.title().await?,
             sku: buyable.sku(),
             price,
             tags: buyable.tags(),

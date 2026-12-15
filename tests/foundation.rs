@@ -273,8 +273,8 @@ impl Buyable for Ticket {
         "1".to_owned()
     }
 
-    fn title(&self) -> String {
-        "Ticket".to_owned()
+    async fn title(&self) -> laravel::Result<String> {
+        Ok("Ticket".to_owned())
     }
 
     async fn price(&self, _currency: Currency) -> laravel::Result<Money> {

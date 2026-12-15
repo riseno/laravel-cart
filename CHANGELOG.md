@@ -9,8 +9,8 @@ The first version.
   command.
 - `cart.add(&buyable, quantity).options(..)`, `set_quantity`, `remove`, `clear`, each saved in one
   transaction, with the lines, the units and the subtotal read from the cart in memory.
-- The `Buyable` trait, so a cart holds any of an app's products, registered with
-  `CartServiceProvider::new().buyable::<B>()`.
+- The `Buyable` trait, with an async `title` and `price`, so a cart holds any of an app's
+  products, registered with `CartServiceProvider::new().buyable::<B>()`.
 - A line keeps the price it was added at, zero or more; `cart.reprice()` finds each buyable
   again, and `cart.checkout(..)` refuses a changed price or a buyable that's gone, of the lines as
   they're saved, then closes the cart once however many servers check it out, and hands it to the
@@ -20,7 +20,8 @@ The first version.
   or 422 with a JSON body a client can show.
 - `cart:prune`, scheduled hourly, deletes the carts kept past `CART_KEEP_DAYS`.
 - `Item` and `cart.assert_has(..)` and the other assertions, for an app's tests.
-- `inventory`: a cart holds its variants' stock, and a merge lowers a line to the stock left.
+- `inventory`: a cart holds its variants' stock, and a merge lowers a line to the stock left. A
+  variant's line is titled with its product's title, then its own: `T-shirt / M / Red`.
 - `discount`: `cart.apply_code`, which takes off the codes it displaces, `remove_code` and
   `pricing`; checkout takes off a code that stops applying.
 - `shipping`: `cart.ship_to`, `address`, `shipping_options` and `choose_shipping`; checkout

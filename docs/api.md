@@ -141,7 +141,7 @@ then `cart.lines` is what's saved.
 pub trait Buyable: Send + Sync + Sized + 'static {
     const KIND: &'static str;                    // kept as buyable_type: up to 64 characters
     fn buyable_id(&self) -> String;              // kept as buyable_id: up to 64 characters
-    fn title(&self) -> String;
+    async fn title(&self) -> laravel::Result<String>;
     async fn price(&self, currency: Currency) -> laravel::Result<Money>;   // in the cart's currency
     async fn find_buyable(id: &str) -> laravel::Result<Option<Self>>;      // None: it's gone
     fn sku(&self) -> String { self.buyable_id() }
@@ -186,8 +186,9 @@ With `inventory`, `Cart` is laravel-inventory's `HoldsStock`, and `Variant` is a
 - Each change holds a variant's total across its lines, and gives back the holds of what's no
   longer on a line. Past the stock left it's laravel-inventory's `NotEnoughStock`, and nothing
   changes.
-- `Variant`'s kind is `inventory_variants`, its SKU its own or else its id, its price
-  `price.in_currency(currency, Rounding::Up)`, and its weight its own.
+- `Variant`'s kind is `inventory_variants`, its title its product's then its own (`T-shirt / M /
+  Red`, or the product's alone for a product with no options), its SKU its own or else its id,
+  its price `price.in_currency(currency, Rounding::Up)`, and its weight its own.
 - Without `InventoryServiceProvider`, a cart of other buyables holds nothing, and a variant's
   change is `Config`: "InventoryServiceProvider isn't registered, so the cart can't hold its
   variants' stock: add providers.add(laravel_inventory::InventoryServiceProvider::new()) before

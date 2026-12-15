@@ -5,10 +5,10 @@
 
 mod common;
 
-use common::{Cluster, cluster_of};
+use common::{Cluster, cluster_of, usd};
 use laravel_cart::prelude::*;
 use laravel_inventory::testing::{assert_held, variant};
-use laravel_inventory::{InventoryError, InventoryServiceProvider};
+use laravel_inventory::{InventoryError, InventoryServiceProvider, Product};
 
 /// `n` servers with both providers.
 async fn shop(n: usize) -> Cluster {
@@ -105,6 +105,29 @@ async fn two_servers_adding_the_last_one_at_once_sell_it_once() {
             assert_held(&last, 1).await;
             let carts = Cart::query().count().await.unwrap();
             assert_eq!(carts, 1, "the refused add saves no cart");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_variants_line_is_titled_with_its_products_title() {
+    let cluster = shop(1).await;
+    cluster
+        .on(0, async || {
+            let shirt = Product::make("T-shirt")
+                .price(usd("19.00"))
+                .option("Size", ["M"])
+                .option("Colour", ["Red"])
+                .stock(1)
+                .active()
+                .await
+                .unwrap();
+            let red = shirt.variant(["M", "Red"]).await.unwrap().unwrap();
+            let mut cart = Cart::for_user(42).await.unwrap();
+            assert_eq!(cart.add(&red, 1).await.unwrap().title, "T-shirt / M / Red");
+            // A product with no options has one variant, titled as it is.
+            let plain = variant(1).await;
+            assert_eq!(cart.add(&plain, 1).await.unwrap().title, "Test product");
         })
         .await;
 }

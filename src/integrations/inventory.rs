@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 
 use laravel::model::update;
 use laravel_currency::{Currency, Money, Rounding};
-use laravel_inventory::{HoldsStock, InventoryConfig, Variant};
+use laravel_inventory::{HoldsStock, InventoryConfig, Product, Variant};
 
 use super::organization::current_organization;
 use crate::{Buyable, Cart, CartLine, Error};
 
-/// A variant on a line is its id, its title alone (such as "S / Red", or its product's for a
-/// product with no options), its SKU (its id until one is set) and weight; its price is the one
-/// set in the cart's currency, else its base price converted, rounded up.
+/// A variant on a line is its id, its product's title then its own (such as "T-shirt / S / Red",
+/// or the product's alone for a product with no options), its SKU (its id until one is set) and
+/// weight; its price is the one set in the cart's currency, else its base price converted,
+/// rounded up.
 impl Buyable for Variant {
     const KIND: &'static str = "inventory_variants";
 
@@ -20,8 +21,13 @@ impl Buyable for Variant {
         self.id.to_string()
     }
 
-    fn title(&self) -> String {
-        self.title.clone()
+    async fn title(&self) -> laravel::Result<String> {
+        Ok(match Product::find(self.product_id).await? {
+            Some(product) if product.title != self.title => {
+                format!("{} / {}", product.title, self.title)
+            }
+            _ => self.title.clone(),
+        })
     }
 
     fn sku(&self) -> String {
