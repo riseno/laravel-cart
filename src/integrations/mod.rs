@@ -1,12 +1,14 @@
 //! What the package takes from sibling packages: laravel-organization's current organization;
-//! with `inventory`, laravel-inventory's variants as buyables; and with `discount`,
-//! laravel-discount's pricing.
+//! with `inventory`, laravel-inventory's variants as buyables; with `discount`, laravel-discount's
+//! pricing; and with `shipping`, laravel-shipping-calculator's quotes.
 
 #[cfg(feature = "discount")]
 mod discount;
 #[cfg(feature = "inventory")]
 mod inventory;
 pub(crate) mod organization;
+#[cfg(feature = "shipping")]
+mod shipping;
 
 use crate::Cart;
 
