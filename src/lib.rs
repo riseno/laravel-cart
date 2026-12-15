@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+mod console;
 mod error;
+mod http;
 mod integrations;
 mod models;
 mod service_provider;

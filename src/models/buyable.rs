@@ -157,10 +157,6 @@ impl Buyables {
 
     /// The buyable of `kind` with `id`, as a line in `currency` keeps it, or `None` when it's
     /// gone from the catalogue.
-    #[allow(
-        dead_code,
-        reason = "merging (step 2) and reprice (step 4) find a line's buyable again"
-    )]
     pub(crate) async fn find(
         kind: &str,
         id: &str,
