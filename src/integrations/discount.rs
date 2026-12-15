@@ -1,8 +1,13 @@
 //! The `discount` feature: laravel-discount prices a cart, with the codes it has.
 
+use laravel::db::{Builder, Json};
+use laravel::model::update;
 use laravel_discount::{Basket, Discount, Line, Pricing};
 
-use crate::Cart;
+use super::organization::current_organization;
+use crate::{Cart, Error};
+
+const MOST_CODES: usize = 10;
 
 /// A cart's lines in order, each by its SKU with its tags; its codes; and its user, whom
 /// per-customer limits count by. A guest's cart has no customer.
@@ -55,4 +60,107 @@ impl Cart {
     pub async fn pricing(&self) -> laravel::Result<Pricing> {
         Discount::price(self).await
     }
+
+    /// Enters `code`, in any case, and saves it once laravel-discount says the cart can have
+    /// it: to the cart's pricing with it. A code the cart has already changes nothing. The codes
+    /// it took the place of are in `pricing.displaced()`, and stay in `cart.codes` as rejected.
+    ///
+    /// ```no_run
+    /// use laravel_cart::prelude::*;
+    /// use laravel_discount::DiscountError;
+    ///
+    /// # async fn example() -> laravel::Result<()> {
+    /// let mut cart = Cart::for_user(42).await?;
+    /// match cart.apply_code("summer10").await {
+    ///     Ok(pricing) => println!("{} off", pricing.discount),
+    ///     Err(error) if error.is_code_not_found() => { /* say there's no such code */ }
+    ///     Err(error) => return Err(error),
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// laravel-discount's, saying why the cart can't have `code`, such as `CodeNotFound`,
+    /// `Expired`, `UsedUp` or `DoesntCombine`, and nothing is saved. [`Error::Invalid`] for an
+    /// 11th code, and [`Error::Closed`] for a checked-out cart.
+    pub async fn apply_code(&mut self, code: &str) -> laravel::Result<Pricing> {
+        let pricing = Discount::apply(code, &*self).await?;
+        self.save().await?;
+        let (id, organization_id, code) = (self.id, current_organization(), normalize(code));
+        self.change(move || async move {
+            let mut codes = saved_codes(id, organization_id).await?;
+            if codes.contains(&code) {
+                return Ok(());
+            }
+            if codes.len() >= MOST_CODES {
+                return Err(Error::invalid(
+                    format!("You can't enter more than {MOST_CODES} codes."),
+                    format!("A cart has {MOST_CODES} codes at most: remove one with cart.remove_code(code) first"),
+                )
+                .into());
+            }
+            codes.push(code);
+            update!(row(id, organization_id) {
+                codes: Json(codes),
+            })
+            .await?;
+            Ok(())
+        })
+        .await?;
+        Ok(pricing)
+    }
+
+    /// Takes `code` out, in any case. A code the cart hasn't changes nothing.
+    ///
+    /// ```no_run
+    /// use laravel_cart::prelude::*;
+    ///
+    /// # async fn example() -> laravel::Result<()> {
+    /// Cart::for_user(42).await?.remove_code("SUMMER10").await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Closed`] for a checked-out cart.
+    pub async fn remove_code(&mut self, code: &str) -> laravel::Result<()> {
+        if self.id == 0 {
+            return Ok(());
+        }
+        let (id, organization_id, code) = (self.id, current_organization(), normalize(code));
+        self.change(move || async move {
+            let mut codes = saved_codes(id, organization_id).await?;
+            let entered = codes.len();
+            codes.retain(|kept| *kept != code);
+            if codes.len() < entered {
+                update!(row(id, organization_id) {
+                    codes: Json(codes),
+                })
+                .await?;
+            }
+            Ok(())
+        })
+        .await
+    }
+}
+
+/// Cart `id`'s row, whose codes a change reads and writes, so none entered meanwhile is lost.
+fn row(id: i64, organization_id: i64) -> Builder<Cart> {
+    Cart::query().filter(Cart::id.eq(id) & Cart::organization_id.eq(organization_id))
+}
+
+/// Cart `id`'s codes as saved.
+async fn saved_codes(id: i64, organization_id: i64) -> laravel::Result<Vec<String>> {
+    Ok(row(id, organization_id)
+        .first()
+        .await?
+        .ok_or(Error::Closed)?
+        .codes
+        .0)
+}
+
+/// A code as laravel-discount compares it, and the cart stores it: trimmed, in capitals.
+fn normalize(code: &str) -> String {
+    code.trim().to_uppercase()
 }
