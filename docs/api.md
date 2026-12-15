@@ -39,6 +39,15 @@ CartServiceProvider::new()                       // migrations, the error render
 - Register laravel-currency's provider for the visitor's currency, and with a feature, its
   package's provider, each before the cart's: `InventoryServiceProvider`, `DiscountServiceProvider`
   or `ShippingServiceProvider`.
+- Each sibling an app names is a direct dependency, at the cart's version, so there's one of each:
+
+  | Crate | Line | For |
+  | --- | --- | --- |
+  | laravel-currency 0.1.1 | `laravel-currency = "0.1"` | `CurrencyServiceProvider`, `Rounding` |
+  | laravel-inventory 0.1.0 | `laravel-inventory = "0.1"` | `inventory` |
+  | laravel-discount 0.1.0 | `laravel-discount = "0.1"` | `discount` |
+  | laravel-shipping-calculator 0.1.0 | `laravel-shipping-calculator = "0.1"` | `shipping` |
+  | laravel-organization 0.2.2 | `laravel-organization = "0.2"` | `organization` |
 - `Item` and, with `inventory`, laravel-inventory's `Variant` are buyables already.
 - Without `.user::<U>()`, every visitor is a guest.
 - A call without the cart's provider is refused with `Config`: "CartServiceProvider isn't
@@ -95,7 +104,9 @@ then `cart.lines` is what's saved.
 | `lines` | `HasMany<CartLine>` | oldest first |
 
 - **A guest's cart** is found by a 40-character token in their session (`laravel-cart.token`),
-  kept there once the cart is saved; the cart keeps only its SHA-256.
+  kept there once the cart is saved; the cart keeps only its SHA-256. A look at an empty cart
+  writes no cart and puts nothing in the session; the `web` group's session and `XSRF-TOKEN`
+  cookies are the framework's.
 - **The merge on login**, in the first `Cart::current()` after it: a line both carts have keeps the
   larger quantity and the newer price; a guest's line in another currency is priced again in the
   user's, or dropped when its buyable is gone; past 250 lines the guest's newest are dropped; an
@@ -139,8 +150,10 @@ pub trait Buyable: Send + Sync + Sized + 'static {
 }
 ```
 
-A price in another currency than the cart's is `Money`, and one below zero is `Invalid` ("This
-item can't be bought right now."). A kind not registered with `.buyable::<B>()` is
+`price` is asked for in the cart's currency: keep a price in one and convert it,
+`Money::of(&self.price, "USD")?.convert(currency, Rounding::Up).await?.money`, or refuse the
+others. A price in another currency than the cart's is `Money`, and one below zero is `Invalid`
+("This item can't be bought right now."). A kind not registered with `.buyable::<B>()` is
 `UnknownBuyable`.
 
 ## Totals, prices and checkout
@@ -209,7 +222,7 @@ With `shipping`:
 | `cart.address() -> Option<Address>` | what `ship_to` saved |
 | `cart.shipment() -> Option<Shipment>` | the lines, their weights, the address and the subtotal; none without an address or a line |
 | `cart.shipping_options() -> Quotes` | quoted for the shipment, cheapest first |
-| `cart.choose_shipping(id) -> ShippingOption` | found in a fresh quote, and saved; `OptionGone` otherwise |
+| `cart.choose_shipping(id) -> ShippingOption` | an `option.id` from `shipping_options()`, found in a fresh quote, and saved; `OptionGone` otherwise |
 | `Shipping::confirm(shipment, option)` | in checkout's closure, laravel-shipping-calculator's |
 
 - `shipping_options()` is `Invalid` without an address ("Add a shipping address first.") and
@@ -247,6 +260,10 @@ models.
 | `cart.assert_empty()` | |
 
 The assertions read the cart in memory and chain. One that fails says what the cart has: "The cart has 1 of items shirt, not 2. Its lines: ..".
+
+With `organization`, the framework's `assert_database_*` on `carts` and `cart_lines` read outside
+any shop, which laravel-organization refuses: wrap them,
+`laravel_organization::without_organization_scope(async { app.assert_database_count("carts", 2).await }).await`.
 
 ## Errors
 
@@ -287,7 +304,7 @@ developer and says what to do; `message()` is for the customer; `code()` is the 
 
 ## Tables
 
-`cargo run -- migrate` makes them.
+`laravel migrate` makes them.
 
 `carts`:
 

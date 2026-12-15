@@ -16,7 +16,7 @@ laravel-cart = { git = "https://github.com/riseno/laravel-cart", rev = "<commit>
 # struct Order;
 # impl Order { async fn place(_: Checkout) -> laravel::Result<Self> { Ok(Order) } }
 # async fn example(providers: &mut laravel::foundation::Providers, shirt: Item) -> laravel::Result<()> {
-providers.add(CartServiceProvider::new().user::<User>());   // src/app.rs; then `cargo run -- migrate`
+providers.add(CartServiceProvider::new().user::<User>());   // src/app.rs; then `laravel migrate`
 
 let mut cart = Cart::current().await?;                     // in a handler: the visitor's, merged in on login
 let line = cart.add(&shirt, 2).options([("size", "M")]).await?;   // any Buyable; same options, same line
@@ -70,7 +70,16 @@ Every type, method, error, setting and table is in the [reference](docs/api.md).
 [dependencies]
 laravel-cart = { git = "https://github.com/riseno/laravel-cart", rev = "<commit>" }
 # with stock, codes, shipping or shops: features = ["inventory", "discount", "shipping", "organization"]
+laravel-currency = "0.1"               # CurrencyServiceProvider, the visitor's currency (0.1.1)
+laravel-inventory = "0.1"              # with `inventory`: InventoryServiceProvider, Variant (0.1.0)
+laravel-discount = "0.1"               # with `discount`: DiscountServiceProvider, Discount (0.1.0)
+laravel-shipping-calculator = "0.1"    # with `shipping`: ShippingServiceProvider, Address (0.1.0)
+laravel-organization = "0.2"           # with `organization`: Organization (0.2.2)
 ```
+
+An app registers the siblings' providers and names their types, so each crate it uses is a direct
+dependency, at the version the cart uses (in brackets), so there's one of each. A feature turns on
+the siblings' own `organization` feature too.
 
 ```rust,no_run
 # use laravel::Application;
@@ -82,7 +91,7 @@ Application::configure().with_providers(|providers| {
 });
 ```
 
-Then `cargo run -- migrate`: the package keeps two tables, `carts` and `cart_lines`. It needs
+Then `laravel migrate`: the package keeps two tables, `carts` and `cart_lines`. It needs
 Laravel Rust 0.3 with a database (SQLite, PostgreSQL or MySQL), sessions on the `web` routes, and
 the scheduler's cron entry, as old carts are deleted on a schedule the package registers itself:
 
@@ -113,7 +122,8 @@ let cart = Cart::for_user(42).await?;
 ```
 
 - A guest's cart is found by a token in their session; the cart keeps only its hash. Looking at
-  an empty cart writes nothing: a cart is saved by its first line.
+  an empty cart writes no cart and puts nothing in the session: a cart is saved by its first
+  line. The `web` group's session and `XSRF-TOKEN` cookies are the framework's.
 - With `.user::<User>()` on the provider, a logged-in user has one cart on every device, and the
   first `Cart::current()` after login merges the guest's cart into it. A line both have keeps the
   larger quantity and the newer price, not the sum, so a shirt added on the phone and the laptop
@@ -158,11 +168,12 @@ println!("{} items, {}", cart.count(), cart.subtotal()?);
 
 ```rust,no_run
 use laravel_cart::prelude::*;
+use laravel_currency::Rounding;
 
 pub struct Product {
     pub id: i64,
     pub name: String,
-    pub price: String,
+    pub price: String,                    // in US dollars
 }
 
 impl Buyable for Product {
@@ -177,7 +188,8 @@ impl Buyable for Product {
     }
 
     async fn price(&self, currency: Currency) -> laravel::Result<Money> {
-        Ok(Money::of(&self.price, currency)?)
+        // in the cart's currency, at laravel-currency's latest rate
+        Ok(Money::of(&self.price, "USD")?.convert(currency, Rounding::Up).await?.money)
     }
 
     async fn find_buyable(id: &str) -> laravel::Result<Option<Self>> {
@@ -193,7 +205,9 @@ providers.add(CartServiceProvider::new().buyable::<Product>());   // so a cart c
 - `KIND` is kept on the line as `buyable_type`, and `buyable_id` as `buyable_id`, up to 64
   characters each. `sku`, `tags` and `weight_grams` have defaults, for laravel-discount's and
   laravel-shipping-calculator's sake.
-- A price in another currency than the cart's is refused with `Money`.
+- `price` is asked for in the cart's currency. Keep a price in one currency and convert it, as
+  above and as laravel-inventory's `Variant` does, or refuse the others with an error of your own;
+  a price in another currency than the cart's is refused with `Money`.
 - `Item`, the package's own, is for tests and examples; laravel-inventory's `Variant` is one with
   `inventory`, registered for you.
 
@@ -327,10 +341,13 @@ let mut cart = Cart::current().await?;
 cart.ship_to(Address::new("GB").city("London").postcode("SW1A 1AA")).await?;
 let address = cart.address();                             // Some(the address)
 
-for option in cart.shipping_options().await?.options {    // cheapest first
+let quotes = cart.shipping_options().await?;              // cheapest first
+for option in &quotes.options {
     println!("{} {}: {}", option.id, option.service, option.price);
 }
-let chosen = cart.choose_shipping("standard").await?;     // Err(OptionGone) when it isn't offered
+if let Some(standard) = quotes.options.iter().find(|option| option.service == "Standard") {
+    cart.choose_shipping(&standard.id).await?;            // Err(OptionGone) when it isn't offered
+}
 println!("{} to pay", cart.totals().await?.total);        // with the option's price
 # Ok(()) }
 # }
@@ -406,7 +423,7 @@ match cart.set_quantity(line, 3).await {
 - A refusal is a `laravel::Error` carrying the package's `Error`. The `CartError` checks are in
   the prelude: `is_no_current_cart`, `is_line_not_found`, `is_closed`, `is_empty`,
   `is_prices_changed`, `is_line_unavailable`, `is_unknown_buyable`, `is_invalid_input`,
-  `is_misconfigured` and `is_money_refused`. `Error::from_laravel(&error)` gives the `Error`, for
+  `is_misconfigured`, `is_money_refused` and, with `shipping`, `is_shipping_not_chosen`. `Error::from_laravel(&error)` gives the `Error`, for
   its fields.
 - Returned from a handler, a refusal answers 404 (a line not found), 409 (the cart as it is) or
   422 (an argument), and a JSON request gets `{"message", "error", ..}`: a plain `message` for the
@@ -423,7 +440,7 @@ The [reference](docs/api.md#errors) has every error, and what to do about it.
 ## Old carts
 
 ```text
-$ cargo run -- cart:prune
+$ laravel cart:prune
 Deleted 8 carts.
 ```
 
@@ -457,6 +474,9 @@ cart.assert_missing(&shirt).assert_empty();
   what they found.
 - Give the checkout closure's argument its type, `async |checkout: Checkout|`, so Rust can infer
   the closure.
+- With `organization`, the framework's `assert_database_*` on `carts` and `cart_lines` read
+  outside any shop, which laravel-organization refuses: wrap them, as in
+  `laravel_organization::without_organization_scope(async { app.assert_database_count("carts", 2).await }).await`.
 
 ## Organizations
 
