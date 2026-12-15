@@ -117,7 +117,7 @@ async fn another_shops_variant_isnt_found() {
             organization(1, "Bow").make_current();
             let mut cart = Cart::for_user(42).await.unwrap();
             let refused = cart.add(&leiths, 1).await.unwrap_err();
-            assert!(refused.is_unavailable(), "{refused}");
+            assert!(refused.is_line_unavailable(), "{refused}");
             assert!(Cart::for_user(42).await.unwrap().lines.is_empty());
             Organization::forget_current();
             assert_held(&leiths, 0).await;

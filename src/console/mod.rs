@@ -6,7 +6,7 @@ use laravel::container::Registrar;
 use laravel::db;
 use laravel::time::{Dates, ToSpan};
 
-use crate::{Cart, CartConfig};
+use crate::{Cart, CartConfig, integrations};
 
 /// How many carts one query reads to delete.
 const BATCH: u64 = 500;
@@ -66,9 +66,8 @@ async fn prune() -> laravel::Result<u64> {
                     .delete()
                     .await?
                     > 0;
-                #[cfg(feature = "inventory")]
                 if gone {
-                    laravel_inventory::HoldsStock::release(cart).await?;
+                    integrations::pruned(cart).await?;
                 }
                 Ok(u64::from(gone))
             })

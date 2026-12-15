@@ -349,7 +349,7 @@ cart.assert_count(units)  .assert_subtotal(Money)  .assert_empty()
 
 ## Owner's decisions
 
-The recommended answers, asked of the owner; the steps build these until the owner says otherwise.
+Answered 2026-12-15: (a) for all six.
 
 1. **Merging on login**: a line both carts have keeps the larger quantity, not the sum, so a
    customer who added a shirt on their phone and their laptop has one shirt, not two.
@@ -360,3 +360,5 @@ The recommended answers, asked of the owner; the steps build these until the own
    changes; a merge lowers the quantity to what's left; checkout refuses.
 4. **A code that stops applying**: checkout takes it off and refuses with its error.
 5. **Named carts and events**: neither in pass 1.
+6. **Organizations**: the storefront makes its shop current, in its own middleware or in the
+   handler before `Cart::current()`, so each shop's guest has its own cart.

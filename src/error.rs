@@ -199,7 +199,11 @@ macro_rules! checks {
     ($($method:ident => $variant:ident,)*) => {
         /// Checks on a `laravel::Error` for each error, so the common case needs no `match`:
         /// `error.is_closed()`. It's in the prelude. [`Error::from_laravel`] gets the error back,
-        /// to match on its fields.
+        /// to match on its fields. No check shares a name with a sibling package's, so
+        /// laravel-discount's, laravel-inventory's and laravel-shipping-calculator's checks can be
+        /// in scope with it: the cart's are `is_line_unavailable`, `is_invalid_input`,
+        /// `is_misconfigured` and `is_money_refused`, where theirs are `is_unavailable`,
+        /// `is_invalid`, `is_config` and `is_money`.
         ///
         /// ```no_run
         /// use laravel_cart::prelude::*;
@@ -225,8 +229,8 @@ macro_rules! checks {
         }
 
         impl Error {
-            /// The error's name for a client, as JSON's `error` gives it: its variant in snake
-            /// case, as its check has it, such as `line_not_found` for
+            /// The error's name for a client, as JSON's `error` gives it: its check's name
+            /// without `is_`, such as `line_not_found` for
             /// [`is_line_not_found`](CartError::is_line_not_found).
             ///
             /// ```
@@ -258,11 +262,11 @@ checks! {
     is_closed => Closed,
     is_empty => Empty,
     is_prices_changed => PricesChanged,
-    is_unavailable => Unavailable,
+    is_line_unavailable => Unavailable,
     is_unknown_buyable => UnknownBuyable,
-    is_invalid => Invalid,
-    is_config => Config,
-    is_money => Money,
+    is_invalid_input => Invalid,
+    is_misconfigured => Config,
+    is_money_refused => Money,
 }
 
 #[cfg(test)]
@@ -308,7 +312,7 @@ mod tests {
                 title: "Shirt".into()
             }
             .body(),
-            json!({ "message": "Shirt is no longer available.", "error": "unavailable", "line": 3, "title": "Shirt" })
+            json!({ "message": "Shirt is no longer available.", "error": "line_unavailable", "line": 3, "title": "Shirt" })
         );
         assert_eq!(
             Error::invalid(
@@ -316,7 +320,7 @@ mod tests {
                 "cart.add(&buyable, 0) adds nothing: give 1 or more"
             )
             .body(),
-            json!({ "message": "A quantity must be at least 1.", "error": "invalid" }),
+            json!({ "message": "A quantity must be at least 1.", "error": "invalid_input" }),
             "the customer is told why, and the developer's message stays in the log"
         );
         assert_eq!(
@@ -329,7 +333,7 @@ mod tests {
         assert!(Error::NoCurrentCart.to_string().contains("Cart::for_user"));
 
         let money = Error::Money(laravel_currency::Error::Overflow).body();
-        assert_eq!(money["error"], "money");
+        assert_eq!(money["error"], "money_refused");
         assert!(money["message"].as_str().unwrap().contains("too large"));
     }
 }

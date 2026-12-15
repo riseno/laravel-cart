@@ -190,21 +190,21 @@ async fn a_cart_refuses_what_it_cant_keep() {
                     .options(many)
                     .await
                     .unwrap_err()
-                    .is_invalid()
+                    .is_invalid_input()
             );
             assert!(
                 cart.add(&shirt, 1)
                     .options([("size", "x".repeat(256))])
                     .await
                     .unwrap_err()
-                    .is_invalid()
+                    .is_invalid_input()
             );
-            assert!(Cart::for_user("").await.unwrap_err().is_invalid());
+            assert!(Cart::for_user("").await.unwrap_err().is_invalid_input());
             assert!(
                 Cart::for_user("x".repeat(65))
                     .await
                     .unwrap_err()
-                    .is_invalid()
+                    .is_invalid_input()
             );
             assert_eq!(
                 Cart::query().count().await.unwrap(),
@@ -221,7 +221,7 @@ async fn a_cart_refuses_what_it_cant_keep() {
                 cart.set_quantity(line.id, -1)
                     .await
                     .unwrap_err()
-                    .is_invalid()
+                    .is_invalid_input()
             );
             assert_eq!(cart.count(), 1_000_000_000);
 
@@ -251,7 +251,7 @@ async fn a_cart_holds_250_lines_at_most() {
                 .options([("n", "250")])
                 .await
                 .unwrap_err();
-            assert!(refused.is_invalid());
+            assert!(refused.is_invalid_input());
             assert_eq!(
                 cart.add(&shirt, 1)
                     .options([("n", "0")])

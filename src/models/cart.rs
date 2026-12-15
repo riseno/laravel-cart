@@ -13,7 +13,7 @@ use super::line::options_key;
 use crate::integrations::{self, organization::current_organization};
 use crate::{Buyable, Buyables, CartLine, Error};
 
-const ATTEMPTS: u32 = 5;
+pub(crate) const ATTEMPTS: u32 = 5;
 const MOST_UNITS: i64 = 1_000_000_000;
 pub(crate) const MOST_LINES: u64 = 250;
 const MOST_OPTIONS: usize = 20;
@@ -218,7 +218,8 @@ impl Cart {
     /// over it; more than 20 options, or one over 255 characters; and a 251st line.
     /// [`Error::UnknownBuyable`] for a kind no provider registered, [`Error::Money`] for a price
     /// in another currency or a line total too large, and [`Error::Closed`] for a checked-out
-    /// cart.
+    /// cart. With `inventory`, laravel-inventory's `NotEnoughStock` for a variant with fewer
+    /// left, and [`Error::Config`] for one when its provider isn't registered.
     pub fn add<'a, B: Buyable>(&'a mut self, buyable: &'a B, quantity: i64) -> PendingAdd<'a, B> {
         PendingAdd {
             cart: self,
@@ -242,7 +243,7 @@ impl Cart {
     ///
     /// [`Error::LineNotFound`] when the cart hasn't line `line`, [`Error::Invalid`] for a
     /// quantity under 0 or over 1,000,000,000, [`Error::Money`] for a line total too large, and
-    /// [`Error::Closed`] for a checked-out cart.
+    /// [`Error::Closed`] for a checked-out cart. With `inventory`, as for [`add`](Self::add).
     pub async fn set_quantity(&mut self, line: i64, quantity: i64) -> laravel::Result<()> {
         if quantity == 0 {
             return self.remove(line).await;

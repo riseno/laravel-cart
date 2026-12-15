@@ -3,6 +3,7 @@ use laravel::model::update;
 use laravel_currency::Money;
 use serde::Serialize;
 
+use super::cart::{ATTEMPTS, found};
 use crate::integrations::{self, organization::current_organization};
 use crate::{Buyables, Cart, CartLine, Error};
 
@@ -225,7 +226,7 @@ impl Cart {
         #[cfg(feature = "discount")]
         self.refuse_rejected_codes().await?;
         let id = self.id;
-        let (cart, value) = db::transaction_with_attempts(5, async move |_| {
+        let (cart, value) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
             let organization_id = current_organization();
             let open = || {
                 Self::id.eq(id)
@@ -236,7 +237,7 @@ impl Cart {
                 updated_at: laravel::now(),
             })
             .await?;
-            if locked == 0 {
+            if !found(locked, Self::query().filter(open())).await? {
                 return Err(Error::Closed.into());
             }
             let mut cart = Self::query()
@@ -308,39 +309,16 @@ impl Cart {
     }
 
     /// Takes off the codes laravel-discount rejects now, and refuses with the first's error.
-    // ponytail: inline for now; step 5 routes it through cart.remove_code(..).
     #[cfg(feature = "discount")]
     async fn refuse_rejected_codes(&mut self) -> laravel::Result<()> {
         let rejected = self.pricing().await?.rejected;
         let Some(first) = rejected.first() else {
             return Ok(());
         };
-        let error = first.error.clone();
-        let (id, organization_id) = (self.id, current_organization());
-        self.change(move || async move {
-            let cart = Self::query()
-                .filter(Self::id.eq(id) & Self::organization_id.eq(organization_id))
-                .first()
-                .await?
-                .ok_or(Error::Closed)?;
-            let codes: Vec<String> = cart
-                .codes
-                .0
-                .into_iter()
-                .filter(|code| {
-                    !rejected
-                        .iter()
-                        .any(|rejected| rejected.code.eq_ignore_ascii_case(code))
-                })
-                .collect();
-            update!(Self::query().filter(Self::id.eq(id) & Self::organization_id.eq(organization_id)) {
-                codes: Json(codes),
-            })
-            .await?;
-            Ok(())
-        })
-        .await?;
-        Err(error.into())
+        for rejected in &rejected {
+            self.remove_code(&rejected.code).await?;
+        }
+        Err(first.error.clone().into())
     }
 }
 

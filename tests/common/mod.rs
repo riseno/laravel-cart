@@ -185,3 +185,5 @@ pub fn error(error: &laravel::Error) -> Error {
         .cloned()
         .unwrap_or_else(|| panic!("not the package's error: {error}"))
 }
+
+pub mod web;

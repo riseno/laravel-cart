@@ -2,7 +2,7 @@
 
 use laravel::db::{Builder, Json};
 use laravel::model::update;
-use laravel_discount::{Basket, Discount, Line, Pricing};
+use laravel_discount::{Basket, Discount, DiscountConfig, Line, Pricing};
 
 use super::organization::current_organization;
 use crate::{Cart, Error};
@@ -56,8 +56,10 @@ impl Cart {
     ///
     /// # Errors
     ///
-    /// laravel-discount's, such as `Invalid` for a line it can't price, and the database's.
+    /// laravel-discount's, such as `Invalid` for a line it can't price; [`Error::Config`] when
+    /// its provider isn't registered; and the database's.
     pub async fn pricing(&self) -> laravel::Result<Pricing> {
+        registered()?;
         Discount::price(self).await
     }
 
@@ -83,8 +85,10 @@ impl Cart {
     ///
     /// laravel-discount's, saying why the cart can't have `code`, such as `CodeNotFound`,
     /// `Expired`, `UsedUp` or `DoesntCombine`, and nothing is saved. [`Error::Invalid`] for an
-    /// 11th code, and [`Error::Closed`] for a checked-out cart.
+    /// 11th code, [`Error::Closed`] for a checked-out cart, and [`Error::Config`] when
+    /// laravel-discount's provider isn't registered.
     pub async fn apply_code(&mut self, code: &str) -> laravel::Result<Pricing> {
+        registered()?;
         let pricing = Discount::apply(code, &*self).await?;
         self.save().await?;
         let (id, organization_id, code) = (self.id, current_organization(), normalize(code));
@@ -145,6 +149,18 @@ impl Cart {
     }
 }
 
+/// [`Error::Config`] that says to register laravel-discount's provider, whose tables it prices
+/// with, when it isn't.
+fn registered() -> Result<(), Error> {
+    if laravel::config().get::<DiscountConfig>().is_some() {
+        return Ok(());
+    }
+    Err(Error::config(
+        "DiscountServiceProvider",
+        "isn't registered, so the cart can't be priced with its discounts: add providers.add(laravel_discount::DiscountServiceProvider::new()) before the cart's provider",
+    ))
+}
+
 /// Cart `id`'s row, whose codes a change reads and writes, so none entered meanwhile is lost.
 fn row(id: i64, organization_id: i64) -> Builder<Cart> {
     Cart::query().filter(Cart::id.eq(id) & Cart::organization_id.eq(organization_id))
@@ -163,4 +179,34 @@ async fn saved_codes(id: i64, organization_id: i64) -> laravel::Result<Vec<Strin
 /// A code as laravel-discount compares it, and the cart stores it: trimmed, in capitals.
 fn normalize(code: &str) -> String {
     code.trim().to_uppercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::{cluster, usd};
+    use crate::{CartError, Item};
+
+    #[tokio::test]
+    async fn without_laravel_discounts_provider_pricing_says_what_to_register() {
+        let cluster = cluster(1).await;
+        cluster
+            .on(0, async || {
+                let mut cart = Cart::for_user(42).await.unwrap();
+                cart.add(&Item::new("bare-mug", "Mug", usd("8.00")), 1)
+                    .await
+                    .unwrap();
+                for refused in [
+                    cart.totals().await.unwrap_err(),
+                    cart.apply_code("SUMMER10").await.unwrap_err(),
+                ] {
+                    assert!(refused.is_misconfigured(), "{refused}");
+                    assert!(
+                        refused.to_string().contains("DiscountServiceProvider"),
+                        "{refused}"
+                    );
+                }
+            })
+            .await;
+    }
 }

@@ -5,7 +5,7 @@ use laravel::model::update;
 
 use super::cart::{MOST_LINES, default_currency, found};
 use crate::http::{TOKEN, Visitor, guest_key};
-use crate::integrations::organization::current_organization;
+use crate::integrations::{self, organization::current_organization};
 use crate::{Buyables, Cart, CartLine, Error};
 
 impl Cart {
@@ -19,8 +19,9 @@ impl Cart {
     /// A user's first call after login whose session still has a guest's cart merges it into
     /// theirs: a line both have keeps the larger quantity and the newer price, a line in another
     /// currency is priced again (or dropped when its buyable is gone), the guest's newest lines
-    /// are dropped past 250, and an empty user cart takes the guest's currency and codes. A merge
-    /// that fails is logged at `warn` and tried again on the next request.
+    /// are dropped past 250, and an empty user cart takes the guest's currency and codes. With
+    /// `inventory`, the guest's holds are given back and the lines lowered to the stock left,
+    /// newest first. A merge that fails is logged at `warn` and tried again on the next request.
     ///
     /// ```no_run
     /// use laravel::http::Json;
@@ -95,7 +96,7 @@ impl Cart {
                 return Ok(());
             }
             let find = |id: i64| Cart::query().filter(row(id)).first();
-            let (Some(guest), Some(mine)) = (find(guest).await?, find(cart_id).await?) else {
+            let (Some(guest), Some(mut mine)) = (find(guest).await?, find(cart_id).await?) else {
                 return Err(Error::Closed.into());
             };
             let lines = |cart: i64| {
@@ -166,8 +167,7 @@ impl Cart {
                 .await?;
             }
 
-            #[cfg(feature = "inventory")]
-            laravel_inventory::HoldsStock::release(&guest).await?;
+            integrations::merged(&guest, &mut mine).await?;
             Cart::query().filter(row(guest.id)).delete().await?;
             Ok(())
         })

@@ -45,7 +45,7 @@ async fn a_cart_keeps_its_address_and_the_option_chosen() {
             assert_eq!(cart.address(), None);
             assert_eq!(cart.shipment().await.unwrap(), None);
             let unquoted = cart.shipping_options().await.unwrap_err();
-            assert!(unquoted.is_invalid());
+            assert!(unquoted.is_invalid_input());
             assert_eq!(error(&unquoted).message(), "Add a shipping address first.");
 
             let london = Address::new("gb").city("London");

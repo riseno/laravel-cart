@@ -21,3 +21,27 @@ pub(crate) async fn lines_changed(cart: &Cart) -> laravel::Result<()> {
     let _ = cart;
     Ok(())
 }
+
+/// What the siblings do when guest cart `guest` is merged into `cart`, in its transaction, its
+/// lines moved: with `inventory`, the guest's holds are given back and `cart`'s lines lowered to
+/// the stock left.
+pub(crate) async fn merged(guest: &Cart, cart: &mut Cart) -> laravel::Result<()> {
+    #[cfg(feature = "inventory")]
+    {
+        inventory::release(guest).await?;
+        inventory::fit_stock(cart).await?;
+    }
+    #[cfg(not(feature = "inventory"))]
+    let _ = (guest, cart);
+    Ok(())
+}
+
+/// What the siblings do when `cart` is pruned, in its transaction: with `inventory`, its holds
+/// are given back.
+pub(crate) async fn pruned(cart: &Cart) -> laravel::Result<()> {
+    #[cfg(feature = "inventory")]
+    inventory::release(cart).await?;
+    #[cfg(not(feature = "inventory"))]
+    let _ = cart;
+    Ok(())
+}

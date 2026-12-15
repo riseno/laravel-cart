@@ -140,7 +140,7 @@ async fn reprice_refuses_a_buyable_gone_and_saves_nothing() {
                 cart.checkout(async |_| Ok(()))
                     .await
                     .unwrap_err()
-                    .is_unavailable()
+                    .is_line_unavailable()
             );
         })
         .await;
@@ -297,6 +297,25 @@ async fn two_checkouts_at_once_on_two_servers_run_f_once() {
     let (won, lost): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
     assert_eq!(won.len(), 1);
     assert!(lost[0].as_ref().unwrap_err().is_closed(), "{lost:?}");
+}
+
+#[tokio::test]
+async fn a_checkout_that_writes_what_is_there_finds_its_cart() {
+    // MySQL counts an update that writes what's there as no row: on a stopped clock checkout
+    // locks the cart with the `updated_at` its last change gave it.
+    let cluster = shop(1).await;
+    cluster.apps[0].freeze_time();
+    let count = cluster
+        .on(0, async || {
+            let mug = Item::new("still-mug", "Mug", usd("12.00"));
+            let mut cart = Cart::for_user(1).await.unwrap();
+            cart.add(&mug, 2).await.unwrap();
+            cart.checkout(async |checkout: Checkout| Ok(checkout.cart.count()))
+                .await
+                .unwrap()
+        })
+        .await;
+    assert_eq!(count, 2);
 }
 
 #[cfg(feature = "discount")]

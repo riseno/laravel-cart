@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 
+use laravel::model::update;
 use laravel_currency::{Currency, Money, Rounding};
 use laravel_inventory::{HoldsStock, InventoryConfig, Variant};
 
 use super::organization::current_organization;
-use crate::{Buyable, Cart, Error};
+use crate::{Buyable, Cart, CartLine, Error};
 
 /// A variant on a line is its id, its title alone (such as "S / Red", or its product's for a
 /// product with no options), its SKU (its id until one is set) and weight; its price is the one
@@ -65,29 +66,29 @@ impl HoldsStock for Cart {}
 /// Holds each variant on `cart`'s lines, its total across them, in id order, and releases the
 /// ones no longer on a line, or every hold when no line is a variant. A checked-out cart holds
 /// nothing more: checkout holds before it closes the cart, and moves the holds to the order.
-/// Without laravel-inventory's provider there's no stock to hold, nor a table to hold it in.
+/// Without laravel-inventory's provider a cart of other buyables holds nothing, as there's no
+/// table to hold in, and a variant's line is refused with what to register.
 pub(super) async fn hold_lines(cart: &Cart) -> laravel::Result<()> {
-    if cart.checked_out_at.is_some() || laravel::config().get::<InventoryConfig>().is_none() {
+    if cart.checked_out_at.is_some() {
         return Ok(());
     }
     let lines: Vec<_> = (cart.lines.iter())
         .filter(|line| line.buyable_type == Variant::KIND)
         .collect();
     if lines.is_empty() {
-        cart.release().await?;
-        return Ok(());
+        return release(cart).await;
+    }
+    if !registered() {
+        return Err(Error::config(
+            "InventoryServiceProvider",
+            "isn't registered, so the cart can't hold its variants' stock: add providers.add(laravel_inventory::InventoryServiceProvider::new()) before the cart's provider",
+        )
+        .into());
     }
     let held = cart.holds().get().await?;
-    let ids: Vec<i64> = (lines.iter().filter_map(|line| line.buyable_id.parse().ok()))
-        .chain(held.iter().map(|hold| hold.variant_id))
-        .collect();
-    let variants: BTreeMap<i64, Variant> = Variant::query()
-        .filter(Variant::id.is_in(ids) & Variant::organization_id.eq(current_organization()))
-        .get()
-        .await?
-        .into_iter()
-        .map(|variant| (variant.id, variant))
-        .collect();
+    let ids = (lines.iter().filter_map(|line| line.buyable_id.parse().ok()))
+        .chain(held.iter().map(|hold| hold.variant_id));
+    let variants = variants(ids).await?;
 
     let mut totals = BTreeMap::<i64, i64>::new();
     for line in lines {
@@ -114,15 +115,132 @@ pub(super) async fn hold_lines(cart: &Cart) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Lowers `cart`'s lines to the stock left for it once a guest's are merged in, newest first,
+/// and takes out a line lowered to 0 or of a variant gone or not for sale, so the merge holds
+/// what's left instead of failing on every request.
+// ponytail: stock taken by another cart between this and the hold that follows fails the merge,
+// which is tried again on the next request.
+pub(super) async fn fit_stock(cart: &mut Cart) -> laravel::Result<()> {
+    if !registered() {
+        return Ok(());
+    }
+    cart.load_lines().await?;
+    let lines: Vec<_> = (cart.lines.iter())
+        .filter(|line| line.buyable_type == Variant::KIND)
+        .collect();
+    let variants = variants(lines.iter().filter_map(|line| line.buyable_id.parse().ok())).await?;
+    let mut totals = BTreeMap::<&str, i64>::new();
+    for line in &lines {
+        *totals.entry(&line.buyable_id).or_default() += line.quantity;
+    }
+    for (id, total) in totals {
+        let left = match id.parse().ok().and_then(|id| variants.get(&id)) {
+            None => 0,
+            Some(variant) => match cart.hold(variant, total).await {
+                Ok(_) => continue,
+                Err(error) => match error.downcast_ref() {
+                    Some(laravel_inventory::Error::NotEnoughStock { available, .. }) => {
+                        (*available).max(0)
+                    }
+                    Some(laravel_inventory::Error::NotForSale { .. }) => 0,
+                    _ => return Err(error),
+                },
+            },
+        };
+        let mut over = total - left;
+        for line in lines.iter().rev().filter(|line| line.buyable_id == id) {
+            let cut = over.min(line.quantity);
+            if cut == 0 {
+                break;
+            }
+            over -= cut;
+            let row = CartLine::query().filter(
+                CartLine::id.eq(line.id) & CartLine::organization_id.eq(line.organization_id),
+            );
+            if cut == line.quantity {
+                row.delete().await?;
+            } else {
+                update!(row {
+                    quantity: line.quantity - cut
+                })
+                .await?;
+            }
+            tracing::info!(
+                cart = cart.id,
+                line = line.id,
+                quantity = line.quantity - cut,
+                "the merge lowered a line to the stock left"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Gives back `cart`'s holds; without laravel-inventory's provider it holds none.
+pub(super) async fn release(cart: &Cart) -> laravel::Result<()> {
+    if registered() {
+        cart.release().await?;
+    }
+    Ok(())
+}
+
+/// Whether laravel-inventory's provider is registered, with its tables.
+fn registered() -> bool {
+    laravel::config().get::<InventoryConfig>().is_some()
+}
+
+/// The current organization's variants of `ids`, by id.
+async fn variants(ids: impl IntoIterator<Item = i64>) -> laravel::Result<BTreeMap<i64, Variant>> {
+    let ids: Vec<i64> = ids.into_iter().collect();
+    Ok(Variant::query()
+        .filter(Variant::id.is_in(ids) & Variant::organization_id.eq(current_organization()))
+        .get()
+        .await?
+        .into_iter()
+        .map(|variant| (variant.id, variant))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
-    use laravel::model::update;
+    use laravel::testing::prelude::*;
+    use laravel::time::ToSpan;
     use laravel_inventory::InventoryServiceProvider;
     use laravel_inventory::testing::{assert_held, variant};
 
     use super::*;
-    use crate::common::cluster_of;
-    use crate::{CartLine, CartServiceProvider};
+    use crate::common::{cluster, cluster_of, usd};
+    use crate::{CartError, CartServiceProvider, Item};
+
+    #[tokio::test]
+    async fn without_laravel_inventorys_provider_a_variants_line_is_refused_with_what_to_register()
+    {
+        let cluster = cluster(1).await;
+        cluster
+            .on(0, async || {
+                let mut cart = Cart::for_user(42).await.unwrap();
+                let shirt = Item::new("bare-shirt", "Shirt", usd("19.00"));
+                let line = cart.add(&shirt, 1).await.unwrap();
+                update!(CartLine::query().filter(CartLine::id.eq(line.id)) {
+                    buyable_type: Variant::KIND,
+                })
+                .await
+                .unwrap();
+
+                let refused = cart.set_quantity(line.id, 2).await.unwrap_err();
+                assert!(refused.is_misconfigured(), "{refused}");
+                assert!(
+                    refused.to_string().contains("InventoryServiceProvider"),
+                    "{refused}"
+                );
+            })
+            .await;
+        cluster.apps[0].travel(31.days());
+        cluster.apps[0]
+            .command("cart:prune")
+            .await
+            .assert_error_output_contains("Deleted 1 cart.");
+    }
 
     #[tokio::test]
     async fn a_closed_cart_holds_nothing_more() {

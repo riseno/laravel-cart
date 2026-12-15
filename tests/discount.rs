@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{Cluster, cluster_of, error, usd};
+use common::{Cluster, cluster_of, usd};
 use laravel_cart::prelude::*;
 use laravel_discount::{Basket, Discount, DiscountClass, DiscountError, DiscountServiceProvider};
 
@@ -156,10 +156,8 @@ async fn a_cart_has_ten_codes_at_most() {
                 cart.apply_code(&format!("CODE{n}")).await.unwrap();
             }
             let refused = cart.apply_code("CODE11").await.unwrap_err();
-            assert!(
-                matches!(error(&refused), Error::Invalid { .. }),
-                "{refused}"
-            );
+            // The cart's check, with laravel-discount's in scope too.
+            assert!(refused.is_invalid_input(), "{refused}");
             cart.apply_code("code10").await.unwrap();
             assert_eq!(saved_codes().await.len(), 10);
         })

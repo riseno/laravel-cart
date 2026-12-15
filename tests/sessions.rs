@@ -7,45 +7,19 @@ use std::cell::{Cell, RefCell};
 use std::panic;
 use std::sync::Once;
 
+use common::web::{TOKEN, User, add, cart_of, deleted, show, token_of, user};
 use common::{Cluster, cluster_of, error, usd};
-use laravel::auth::{Authenticatable, RememberToken};
 use laravel::db;
 use laravel::foundation::ApplicationBuilder;
-use laravel::hash::PasswordHash;
-use laravel::model::{model, update};
-use laravel::routing::{Params, Router};
-use laravel::testing::TestResponse;
+use laravel::model::update;
+use laravel::routing::Router;
 use laravel::testing::prelude::*;
 use laravel::time::{Dates, ToSpan};
 use laravel_cart::prelude::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-
-const TOKEN: &str = "laravel-cart.token";
-
-#[model]
-#[derive(Authenticatable)]
-pub struct User {
-    pub id: i64,
-    pub email: String,
-    #[serde(skip)]
-    pub password: PasswordHash,
-    #[serde(skip)]
-    pub remember_token: Option<RememberToken>,
-}
-
-#[cfg(feature = "organization")]
-impl laravel_organization::HasOrganizations for User {}
-
-fn user(id: i64) -> User {
-    User {
-        id,
-        email: format!("{id}@example.com"),
-        password: "x".into(),
-        remember_token: None,
-        __connection: Default::default(),
-    }
-}
+#[cfg(any(feature = "inventory", feature = "organization"))]
+use {common::web::reply, laravel::routing::Params};
 
 /// `n` servers with sessions, users, laravel-currency and the cart, and the routes below.
 async fn shop(n: usize) -> Cluster {
@@ -74,36 +48,6 @@ fn routes(route: &mut Router) {
     route.post("/hold/{variant}/{quantity}", hold);
     #[cfg(feature = "organization")]
     route.post("/shops/{shop}/{item}", at_shop);
-}
-
-/// The cart as `{id} {units} {currency}`.
-fn reply(cart: &Cart) -> String {
-    format!("{} {} {}", cart.id, cart.count(), cart.currency)
-}
-
-async fn show() -> laravel::Result<String> {
-    Ok(reply(&Cart::current().await?))
-}
-
-async fn add(Params((item, quantity)): Params<(String, i64)>) -> laravel::Result<String> {
-    let item = Item::find_buyable(&item).await?.expect("the test's item");
-    let mut cart = Cart::current().await?;
-    cart.add(&item, quantity).await?;
-    Ok(reply(&cart))
-}
-
-/// The id of the cart a reply names.
-fn cart_of(reply: &str) -> i64 {
-    reply.split(' ').next().unwrap().parse().unwrap()
-}
-
-/// The token a guest's response kept in their session.
-fn token_of(response: &TestResponse) -> String {
-    response
-        .session(TOKEN)
-        .and_then(|token| token.as_str())
-        .expect("a token")
-        .to_owned()
 }
 
 async fn carts(shop: &Cluster) -> u64 {
@@ -394,17 +338,6 @@ async fn a_merge_drops_the_guests_newest_lines_past_250() {
     .await;
 }
 
-/// The number `cart:prune` printed.
-fn deleted(output: &str) -> u64 {
-    let mut words = output
-        .split_whitespace()
-        .skip_while(|word| *word != "Deleted");
-    words
-        .nth(1)
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("{output}"))
-}
-
 #[tokio::test]
 async fn prune_deletes_the_carts_kept_past_their_days() {
     let shop = shop(1).await;
@@ -645,21 +578,22 @@ async fn an_assertion_that_fails_names_the_caller_and_the_lines() {
     .await;
 }
 
+/// Adds variant `variant`, which holds its stock.
 #[cfg(feature = "inventory")]
 async fn hold(Params((variant, quantity)): Params<(String, i64)>) -> laravel::Result<String> {
-    use laravel_inventory::{HoldsStock, Variant};
+    use laravel_inventory::Variant;
     let variant = Variant::find_buyable(&variant)
         .await?
         .expect("the test's variant");
     let mut cart = Cart::current().await?;
     cart.add(&variant, quantity).await?;
-    cart.hold(&variant, quantity).await?;
     Ok(reply(&cart))
 }
 
 #[cfg(feature = "inventory")]
 #[tokio::test]
-async fn a_merge_gives_back_the_guests_holds() {
+async fn a_merge_gives_back_the_guests_holds_and_holds_their_lines_for_the_user() {
+    use laravel_inventory::HoldsStock;
     use laravel_inventory::testing::{assert_held, variant};
     let shop = shop(1).await;
     let app = &shop.apps[0];
@@ -673,7 +607,79 @@ async fn a_merge_gives_back_the_guests_holds() {
         .acting_as(&user(1))
         .await;
     assert!(login.text().ends_with(" 2 USD"), "{}", login.text());
-    shop.on(0, async || assert_held(&variant, 0).await).await;
+    shop.on(0, async || {
+        assert_held(&variant, 2).await;
+        let cart = Cart::for_user(1).await.unwrap();
+        let hold = cart
+            .hold_of(&variant)
+            .await
+            .unwrap()
+            .map(|hold| hold.quantity);
+        assert_eq!(hold, Some(2), "the user's cart holds the guest's line");
+    })
+    .await;
+}
+
+#[cfg(feature = "inventory")]
+#[tokio::test]
+async fn a_merge_lowers_the_lines_to_the_stock_left_newest_first() {
+    use laravel_inventory::testing::{assert_held, expire, variant};
+    use laravel_inventory::{HoldsStock, Inventory};
+    let shop = shop(1).await;
+    let app = &shop.apps[0];
+    let (shirt, cap) = shop
+        .on(0, async || {
+            let (shirt, cap) = (variant(4).await, variant(1).await);
+            let mut mine = Cart::for_user(1).await.unwrap();
+            mine.add(&shirt, 1).options([("size", "M")]).await.unwrap();
+            (shirt, cap)
+        })
+        .await;
+    let guest = app.post(format!("/hold/{}/2", shirt.id)).await;
+    let guest = app
+        .post(format!("/hold/{}/1", cap.id))
+        .with_cookies_from(&guest)
+        .await;
+    // The guest's holds run out, and other customers take the stock.
+    let id = cart_of(&guest.text());
+    shop.on(0, async || {
+        let cart = Cart::query().filter(Cart::id.eq(id)).first().await;
+        for hold in cart.unwrap().unwrap().holds().get().await.unwrap() {
+            expire(&hold).await;
+        }
+        assert_eq!(Inventory::sweep().await.unwrap(), 2);
+        Cart::for_user(2)
+            .await
+            .unwrap()
+            .add(&shirt, 2)
+            .await
+            .unwrap();
+        Cart::for_user(3).await.unwrap().add(&cap, 1).await.unwrap();
+    })
+    .await;
+
+    let login = app
+        .get("/cart")
+        .with_cookies_from(&guest)
+        .acting_as(&user(1))
+        .await;
+    assert!(login.text().ends_with(" 2 USD"), "{}", login.text());
+    login.assert_session_missing(TOKEN);
+    shop.on(0, async || {
+        let cart = Cart::for_user(1).await.unwrap();
+        cart.assert_has(&shirt, 2).assert_missing(&cap);
+        let sizes: Vec<_> = (cart.lines.iter())
+            .map(|line| (line.options.get("size").cloned(), line.quantity))
+            .collect();
+        assert_eq!(
+            sizes,
+            [(Some("M".to_owned()), 1), (None, 1)],
+            "the guest's newer line is lowered"
+        );
+        assert_held(&shirt, 4).await;
+        assert_held(&cap, 1).await;
+    })
+    .await;
 }
 
 #[cfg(feature = "inventory")]
