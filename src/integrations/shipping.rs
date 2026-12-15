@@ -29,9 +29,8 @@ impl Cart {
     /// [`Error::Closed`] for a checked-out cart, and the database's.
     pub async fn ship_to(&mut self, address: Address) -> laravel::Result<()> {
         let address = Json(serde_json::to_value(&address)?);
-        self.save().await?;
-        let (id, organization_id) = (self.id, current_organization());
-        self.change(move || async move {
+        let organization_id = current_organization();
+        self.change(move |id| async move {
             update!(Self::query().filter(Self::id.eq(id) & Self::organization_id.eq(organization_id)) {
                 shipping_address: address,
                 shipping_option: None,
@@ -140,8 +139,8 @@ impl Cart {
                 option: id.to_owned(),
             }
         })?;
-        let (cart, organization_id, id) = (self.id, current_organization(), option.id.clone());
-        self.change(move || async move {
+        let (organization_id, id) = (current_organization(), option.id.clone());
+        self.change(move |cart| async move {
             update!(Self::query().filter(Self::id.eq(cart) & Self::organization_id.eq(organization_id)) {
                 shipping_option: id,
             })

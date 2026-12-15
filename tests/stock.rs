@@ -100,7 +100,13 @@ async fn two_servers_adding_the_last_one_at_once_sell_it_once() {
     let refused: Vec<_> = adds.iter().filter_map(|add| add.as_ref().err()).collect();
     assert_eq!(refused.len(), 1, "one add wins: {adds:?}");
     assert!(refused[0].is_not_enough_stock(), "{}", refused[0]);
-    cluster.on(1, async || assert_held(&last, 1).await).await;
+    cluster
+        .on(1, async || {
+            assert_held(&last, 1).await;
+            let carts = Cart::query().count().await.unwrap();
+            assert_eq!(carts, 1, "the refused add saves no cart");
+        })
+        .await;
 }
 
 #[cfg(feature = "organization")]

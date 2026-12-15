@@ -592,6 +592,19 @@ async fn hold(Params((variant, quantity)): Params<(String, i64)>) -> laravel::Re
 
 #[cfg(feature = "inventory")]
 #[tokio::test]
+async fn a_first_add_past_the_stock_writes_no_cart_and_puts_nothing_in_the_session() {
+    use laravel_inventory::testing::{assert_held, variant};
+    let shop = shop(1).await;
+    let app = &shop.apps[0];
+    let variant = shop.on(0, async || variant(10).await).await;
+    let refused = app.post(format!("/hold/{}/11", variant.id)).await;
+    refused.assert_status(409).assert_session_missing(TOKEN);
+    assert_eq!(carts(&shop).await, 0);
+    shop.on(0, async || assert_held(&variant, 0).await).await;
+}
+
+#[cfg(feature = "inventory")]
+#[tokio::test]
 async fn a_merge_gives_back_the_guests_holds_and_holds_their_lines_for_the_user() {
     use laravel_inventory::HoldsStock;
     use laravel_inventory::testing::{assert_held, variant};

@@ -147,8 +147,8 @@ impl Cart {
         if self.id == 0 {
             return Ok(Vec::new());
         }
-        let (id, currency) = (self.id, self.currency);
-        self.change(move || async move { Self::reprice_saved(id, currency).await })
+        let currency = self.currency;
+        self.change(move |id| async move { Self::reprice_saved(id, currency).await })
             .await
     }
 

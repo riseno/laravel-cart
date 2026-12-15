@@ -83,9 +83,8 @@ impl Cart {
     /// Moves guest cart `guest`'s lines into this cart and deletes it, in this cart's change, so
     /// two servers merging at once merge once: the second locks no guest row and merges nothing.
     async fn merge(&mut self, guest: i64) -> laravel::Result<()> {
-        self.save().await?;
-        let (cart_id, organization_id) = (self.id, current_organization());
-        self.change(move || async move {
+        let organization_id = current_organization();
+        self.change(move |cart_id| async move {
             let row = |id: i64| Cart::id.eq(id) & Cart::organization_id.eq(organization_id);
             let open = row(guest) & Cart::checked_out_at.is_null();
             let locked = update!(Cart::query().filter(open.clone()) {

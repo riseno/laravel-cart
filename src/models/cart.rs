@@ -201,7 +201,8 @@ impl Cart {
 
     /// Adds `quantity` of `buyable`, at its price in the cart's currency, when awaited: to its
     /// line, with the fresh price, title and SKU, when the cart has the buyable with the same
-    /// options, else as a new line. A new cart is saved first. Awaited, it's the line.
+    /// options, else as a new line. A new cart is saved with it, so a refused add saves none.
+    /// Awaited, it's the line.
     ///
     /// ```no_run
     /// use laravel_cart::prelude::*;
@@ -255,8 +256,8 @@ impl Cart {
         if let Some(found) = self.line(line) {
             found.unit_price.times(quantity)?;
         }
-        let (cart_id, organization_id) = (self.id, current_organization());
-        self.change(move || async move {
+        let organization_id = current_organization();
+        self.change(move |cart_id| async move {
             let row = CartLine::id.eq(line)
                 & CartLine::cart_id.eq(cart_id)
                 & CartLine::organization_id.eq(organization_id);
@@ -290,8 +291,8 @@ impl Cart {
         if self.id == 0 {
             return Err(Error::LineNotFound { line }.into());
         }
-        let (cart_id, organization_id) = (self.id, current_organization());
-        self.change(move || async move {
+        let organization_id = current_organization();
+        self.change(move |cart_id| async move {
             let removed = CartLine::query()
                 .filter(
                     CartLine::id.eq(line)
@@ -325,8 +326,8 @@ impl Cart {
         if self.id == 0 {
             return Ok(());
         }
-        let (cart_id, organization_id) = (self.id, current_organization());
-        self.change(move || async move {
+        let organization_id = current_organization();
+        self.change(move |cart_id| async move {
             CartLine::query()
                 .filter(
                     CartLine::cart_id.eq(cart_id) & CartLine::organization_id.eq(organization_id),
@@ -349,39 +350,60 @@ impl Cart {
         .await
     }
 
-    /// Saves a new cart, so a change has a row to lock. Two servers saving one visitor's first
-    /// cart save one: the open key is unique, and the loser finds the winner's.
-    pub(crate) async fn save(&mut self) -> laravel::Result<()> {
-        if self.id != 0 {
-            return Ok(());
-        }
-        let key = self.open_key.clone().unwrap_or_default();
-        *self = Self::first_or_create(
-            Self::organization_id.eq(current_organization()) & Self::open_key.eq(key),
-            create!(Self {
-                user_id: self.user_id.clone(),
-                currency: self.currency,
-                codes: Json(Vec::new()),
-                ..
-            }),
-        )
-        .await?;
-        self.load_lines().await
-    }
-
-    /// Runs `work` in one transaction whose first statement locks the cart's row, so changes to
-    /// one cart take turns on every server, then reads the row and its lines again, so the cart
-    /// is what's saved. A checked-out or pruned cart locks no row: [`Error::Closed`], as does a
-    /// cart that was never saved, or another organization's, whatever its `organization_id` says.
+    /// Runs `work`, given the cart's id, in one transaction whose first statement locks the cart's
+    /// row, so changes to one cart take turns on every server, then reads the row and its lines
+    /// again, so the cart is what's saved. A new cart is saved first, in the transaction, so a
+    /// refused change saves no cart; two servers saving one visitor's first cart save one, as
+    /// the open key is unique and the loser finds the winner's. A checked-out or pruned cart
+    /// locks no row: [`Error::Closed`], as does another organization's, whatever its
+    /// `organization_id` says.
     pub(crate) async fn change<T, F, W>(&mut self, work: W) -> laravel::Result<T>
     where
         T: Send,
         F: Future<Output = laravel::Result<T>> + Send,
-        W: FnOnce() -> F + Clone + Send,
+        W: FnOnce(i64) -> F + Clone + Send,
     {
-        let id = self.id;
+        let (id, key, user_id, currency) = (
+            self.id,
+            self.open_key.clone().unwrap_or_default(),
+            self.user_id.clone(),
+            self.currency,
+        );
         let (cart, value) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
             let organization_id = current_organization();
+            let id = match id {
+                // The insert first, as SQLite fails a transaction that reads before it writes
+                // beside another, in a savepoint, as a failed statement aborts PostgreSQL's.
+                0 => match db::transaction(async |_| {
+                    create!(Self {
+                        organization_id,
+                        open_key: Some(key.clone()),
+                        user_id,
+                        currency,
+                        codes: Json(Vec::new()),
+                        ..
+                    })
+                    .await
+                })
+                .await
+                {
+                    Ok(cart) => cart.id,
+                    // A locking read, as MySQL's snapshot predates the winner's row.
+                    Err(error) if db::is_unique_violation(&error) => {
+                        Self::query()
+                            .filter(
+                                Self::organization_id.eq(organization_id) & Self::open_key.eq(key),
+                            )
+                            .shared_lock()
+                            .first()
+                            .await?
+                            .ok_or(error)?
+                            .id
+                    }
+                    Err(error) => return Err(error),
+                },
+                id => id,
+            };
             let open = Self::id.eq(id)
                 & Self::organization_id.eq(organization_id)
                 & Self::checked_out_at.is_null();
@@ -392,7 +414,7 @@ impl Cart {
             if !found(locked, Self::query().filter(open)).await? {
                 return Err(Error::Closed.into());
             }
-            let value = work().await?;
+            let value = work(id).await?;
             let mut cart = Self::query()
                 .filter(Self::id.eq(id) & Self::organization_id.eq(organization_id))
                 .first()
@@ -452,12 +474,11 @@ impl<B: Buyable> PendingAdd<'_, B> {
         Buyables::lookup_of(B::KIND).await?;
         let snapshot = Snapshot::of(buyable, cart.currency).await?;
         snapshot.price.times(quantity)?;
-        cart.save().await?;
 
-        let (cart_id, organization_id) = (cart.id, current_organization());
+        let organization_id = current_organization();
         let key = options_key(&options);
         let line = cart
-            .change(move || async move {
+            .change(move |cart_id| async move {
                 let found = CartLine::query()
                     .filter(
                         CartLine::cart_id.eq(cart_id)

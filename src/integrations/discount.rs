@@ -90,9 +90,8 @@ impl Cart {
     pub async fn apply_code(&mut self, code: &str) -> laravel::Result<Pricing> {
         registered()?;
         let pricing = Discount::apply(code, &*self).await?;
-        self.save().await?;
-        let (id, organization_id, code) = (self.id, current_organization(), normalize(code));
-        self.change(move || async move {
+        let (organization_id, code) = (current_organization(), normalize(code));
+        self.change(move |id| async move {
             let mut codes = saved_codes(id, organization_id).await?;
             if codes.contains(&code) {
                 return Ok(());
@@ -132,8 +131,8 @@ impl Cart {
         if self.id == 0 {
             return Ok(());
         }
-        let (id, organization_id, code) = (self.id, current_organization(), normalize(code));
-        self.change(move || async move {
+        let (organization_id, code) = (current_organization(), normalize(code));
+        self.change(move |id| async move {
             let mut codes = saved_codes(id, organization_id).await?;
             let entered = codes.len();
             codes.retain(|kept| *kept != code);
