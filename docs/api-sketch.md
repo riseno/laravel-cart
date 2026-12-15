@@ -246,7 +246,7 @@ cart.remove_code(code) -> ()                     // step 3: case doesn't matter
 
 ```rust,ignore
 cart.ship_to(Address) -> ()                      // saved; the chosen option is cleared
-cart.shipping_address() -> Option<Address>
+cart.address() -> Option<Address>                // where ship_to(..) saved it
 cart.shipment() -> Option<Shipment>              // its lines, weights, subtotal and free shipping
 cart.shipping_options() -> Quotes                // Shipping::quote(&cart.shipment()); Err(Invalid) with no address
 cart.choose_shipping(id: &str) -> ShippingOption // found in a fresh quote; Err(OptionGone)
