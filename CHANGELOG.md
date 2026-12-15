@@ -5,8 +5,8 @@
 The first version.
 
 - `Cart::current()` finds the visitor's cart, a guest's by a token in their session, and merges a
-  guest's cart into their user's on login. `Cart::for_user(id)` finds a user's in a job or a
-  command.
+  guest's cart into their user's on login; `cart.merged()` says what that request's merge lowered
+  and dropped. `Cart::for_user(id)` finds a user's in a job or a command.
 - `cart.add(&buyable, quantity).options(..)`, `set_quantity`, `remove`, `clear`, each saved in one
   transaction, with the lines, the units and the subtotal read from the cart in memory.
 - The `Buyable` trait, with an async `title` and `price`, so a cart holds any of an app's

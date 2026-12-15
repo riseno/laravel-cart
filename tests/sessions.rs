@@ -44,10 +44,24 @@ fn app(app: ApplicationBuilder) -> ApplicationBuilder {
 fn routes(route: &mut Router) {
     route.get("/cart", show);
     route.post("/cart/{item}/{quantity}", add);
+    route.get("/merged", merged);
     #[cfg(feature = "inventory")]
     route.post("/hold/{variant}/{quantity}", hold);
     #[cfg(feature = "organization")]
     route.post("/shops/{shop}/{item}", at_shop);
+}
+
+/// `GET /merged`: what the request's merge changed, as the lines lowered and the lines dropped,
+/// or `none` for a request that merged nothing.
+async fn merged() -> laravel::Result<String> {
+    let Some(merge) = Cart::current().await?.merged().await else {
+        return Ok("none".into());
+    };
+    let lowered: Vec<_> = (merge.lowered.iter())
+        .map(|line| (&line.title[..], line.from, line.to))
+        .collect();
+    let dropped: Vec<_> = merge.dropped.iter().map(|line| &line.title[..]).collect();
+    Ok(format!("lowered {lowered:?} dropped {dropped:?}"))
 }
 
 async fn carts(shop: &Cluster) -> u64 {
@@ -216,11 +230,17 @@ async fn a_merge_prices_the_guests_lines_again_in_the_users_currency() {
     Item::remove("reprice-mug");
 
     let login = app
-        .get("/cart")
+        .get("/merged")
         .with_cookies_from(&guest)
         .acting_as(&user(1))
         .await;
-    assert_eq!(login.text(), format!("{} 3 USD", cart_of(&mine.text())));
+    assert_eq!(login.text(), r#"lowered [] dropped ["Mug"]"#);
+    let after = app
+        .get("/cart")
+        .with_cookies_from(&login)
+        .acting_as(&user(1))
+        .await;
+    assert_eq!(after.text(), format!("{} 3 USD", cart_of(&mine.text())));
     shop.on(0, async || {
         Cart::for_user(1)
             .await
@@ -325,11 +345,17 @@ async fn a_merge_drops_the_guests_newest_lines_past_250() {
     let guest = app.post("/cart/most-c/1").with_cookies_from(&guest).await;
 
     let login = app
-        .get("/cart")
+        .get("/merged")
         .with_cookies_from(&guest)
         .acting_as(&user(1))
         .await;
-    assert!(login.text().ends_with(" 251 USD"), "{}", login.text());
+    assert_eq!(login.text(), r#"lowered [] dropped ["C"]"#);
+    let after = app
+        .get("/merged")
+        .with_cookies_from(&login)
+        .acting_as(&user(1))
+        .await;
+    assert_eq!(after.text(), "none", "only the request that merged has it");
     shop.on(0, async || {
         let cart = Cart::for_user(1).await.unwrap();
         assert_eq!(cart.lines.iter().count(), 250);
@@ -672,11 +698,14 @@ async fn a_merge_lowers_the_lines_to_the_stock_left_newest_first() {
     .await;
 
     let login = app
-        .get("/cart")
+        .get("/merged")
         .with_cookies_from(&guest)
         .acting_as(&user(1))
         .await;
-    assert!(login.text().ends_with(" 2 USD"), "{}", login.text());
+    assert_eq!(
+        login.text(),
+        r#"lowered [("Test product", 2, 1), ("Test product", 1, 0)] dropped []"#
+    );
     login.assert_session_missing(TOKEN);
     shop.on(0, async || {
         let cart = Cart::for_user(1).await.unwrap();

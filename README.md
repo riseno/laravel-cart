@@ -128,7 +128,9 @@ let cart = Cart::for_user(42).await?;
   first `Cart::current()` after login merges the guest's cart into it. A line both have keeps the
   larger quantity and the newer price, not the sum, so a shirt added on the phone and the laptop
   is one shirt. With `inventory`, the merged quantities are lowered to the stock left, newest
-  first. A merge that fails is logged and tried again on the next request.
+  first. A merge that fails is logged and tried again on the next request. In the request that
+  merged, `cart.merged().await` says which lines were lowered and which were dropped, so the shop
+  can tell the customer.
 - A new cart's currency is the visitor's, with laravel-currency's provider registered, or
   `CURRENCY_DEFAULT`; US dollars without the provider. A cart keeps its currency.
 - `Cart::current()` outside a web request is `NoCurrentCart`: use `Cart::for_user(id)` there, with

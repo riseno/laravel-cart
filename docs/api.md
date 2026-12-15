@@ -23,7 +23,7 @@ an example: `cargo doc --open --all-features --features laravel/database-sqlite`
 ## The prelude
 
 `use laravel_cart::prelude::*;` brings `Cart`, `CartLine`, `Buyable`, `Totals`, `PriceChange`,
-`Checkout`, `CartServiceProvider`, `CartConfig`, `Error`, the `CartError` checks, `Item`, and
+`Checkout`, `Merge`, `Lowered`, `CartServiceProvider`, `CartConfig`, `Error`, the `CartError` checks, `Item`, and
 laravel-currency's `Currency` and `Money`. The sibling packages' types come from their own crates:
 `laravel_inventory::{HoldsStock, InventoryError, Variant}`, `laravel_discount::DiscountError`,
 `laravel_shipping_calculator::Address`.
@@ -73,6 +73,7 @@ Application::configure().with_config(|config, _env| {     // src/app.rs, over th
 ```rust,ignore
 Cart::current() -> Cart                          // in a web request: the visitor's, merged in on login
 Cart::for_user(id: impl Display) -> Cart         // anywhere: the user's open cart, or a new one, unsaved
+cart.merged() -> Option<Merge>                   // what this request's merge on login changed
 
 cart.add(&buyable, quantity) -> CartLine         // a PendingAdd: .options([("size", "M")]) before the await
 cart.set_quantity(line, quantity) -> ()          // 0 removes the line
@@ -112,7 +113,10 @@ then `cart.lines` is what's saved.
   user's, or dropped when its buyable is gone; past 250 lines the guest's newest are dropped; an
   empty user cart takes the guest's currency and codes. With `inventory`, the quantities are then
   lowered to the stock left, newest line first. A merge that fails is logged at `warn` and tried
-  again on the next request.
+  again on the next request. In the request that merged, `cart.merged().await` is a `Merge`, to
+  tell the customer: its `lowered`, each a `Lowered { line, title, from, to }` (`to` is 0 for a
+  line taken out), and its `dropped`, the guest's `CartLine`s not merged. It's `None` in any
+  other request; there's no event.
 - **Pruning**: `cart:prune` deletes, 500 at a time, the open carts not changed for
   `CART_KEEP_DAYS` and the checked-out ones that long after checkout, each only if its
   `updated_at` is still what it read, and prints "Deleted 8 carts.". With `inventory` it gives the

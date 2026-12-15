@@ -8,7 +8,7 @@ use laravel_currency::{Currency, Money, Rounding};
 use laravel_inventory::{HoldsStock, InventoryConfig, Product, Variant};
 
 use super::organization::current_organization;
-use crate::{Buyable, Cart, CartLine, Error};
+use crate::{Buyable, Cart, CartLine, Error, Lowered};
 
 /// A variant on a line is its id, its product's title then its own (such as "T-shirt / S / Red",
 /// or the product's alone for a product with no options), its SKU (its id until one is set) and
@@ -123,12 +123,13 @@ pub(super) async fn hold_lines(cart: &Cart) -> laravel::Result<()> {
 
 /// Lowers `cart`'s lines to the stock left for it once a guest's are merged in, newest first,
 /// and takes out a line lowered to 0 or of a variant gone or not for sale, so the merge holds
-/// what's left instead of failing on every request.
+/// what's left instead of failing on every request; returns the lines it lowered.
 // ponytail: stock taken by another cart between this and the hold that follows fails the merge,
 // which is tried again on the next request.
-pub(super) async fn fit_stock(cart: &mut Cart) -> laravel::Result<()> {
+pub(super) async fn fit_stock(cart: &mut Cart) -> laravel::Result<Vec<Lowered>> {
+    let mut lowered = Vec::new();
     if !registered() {
-        return Ok(());
+        return Ok(lowered);
     }
     cart.load_lines().await?;
     let lines: Vec<_> = (cart.lines.iter())
@@ -177,9 +178,15 @@ pub(super) async fn fit_stock(cart: &mut Cart) -> laravel::Result<()> {
                 quantity = line.quantity - cut,
                 "the merge lowered a line to the stock left"
             );
+            lowered.push(Lowered {
+                line: line.id,
+                title: line.title.clone(),
+                from: line.quantity,
+                to: line.quantity - cut,
+            });
         }
     }
-    Ok(())
+    Ok(lowered)
 }
 
 /// Gives back `cart`'s holds; without laravel-inventory's provider it holds none.

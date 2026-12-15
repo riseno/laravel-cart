@@ -10,7 +10,7 @@ pub(crate) mod organization;
 #[cfg(feature = "shipping")]
 mod shipping;
 
-use crate::Cart;
+use crate::{Cart, Lowered};
 
 /// What the siblings do after a change to `cart`'s lines, in its transaction, with its lines
 /// loaded: an error rolls the change back. With `inventory`, the cart holds its lines' stock.
@@ -24,16 +24,18 @@ pub(crate) async fn lines_changed(cart: &Cart) -> laravel::Result<()> {
 
 /// What the siblings do when guest cart `guest` is merged into `cart`, in its transaction, its
 /// lines moved: with `inventory`, the guest's holds are given back and `cart`'s lines lowered to
-/// the stock left.
-pub(crate) async fn merged(guest: &Cart, cart: &mut Cart) -> laravel::Result<()> {
+/// the stock left, which it returns.
+pub(crate) async fn merged(guest: &Cart, cart: &mut Cart) -> laravel::Result<Vec<Lowered>> {
     #[cfg(feature = "inventory")]
     {
         inventory::release(guest).await?;
-        inventory::fit_stock(cart).await?;
+        inventory::fit_stock(cart).await
     }
     #[cfg(not(feature = "inventory"))]
-    let _ = (guest, cart);
-    Ok(())
+    {
+        let _ = (guest, cart);
+        Ok(Vec::new())
+    }
 }
 
 /// What the siblings do when `cart` is pruned, in its transaction: with `inventory`, its holds

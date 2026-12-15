@@ -24,7 +24,7 @@ pub use testing::Item;
 pub mod prelude {
     pub use crate::{
         Buyable, Cart, CartConfig, CartError, CartLine, CartServiceProvider, Checkout, Error, Item,
-        PriceChange, Totals,
+        Lowered, Merge, PriceChange, Totals,
     };
     pub use laravel_currency::{Currency, Money};
 }

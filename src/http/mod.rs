@@ -12,9 +12,9 @@ use laravel::http::{Middleware, Next, Request, Response};
 use laravel::session::Session;
 use laravel_currency::{Currency, CurrencyConfig, VisitorCurrency};
 
-use crate::Cart;
 use crate::integrations::organization::current_organization;
 use crate::models::sha256_hex;
+use crate::{Cart, Merge};
 
 /// The session key of a guest's token. The cart keeps only the token's hash.
 pub(crate) const TOKEN: &str = "laravel-cart.token";
@@ -61,6 +61,8 @@ pub(crate) struct Visitor {
     /// The token made for a guest who had none, and the organization it was made in, kept in the
     /// session once a cart is saved with it.
     made: Arc<Mutex<Option<(String, i64)>>>,
+    /// The request's merge of a guest's cart, and the cart it merged into: [`Cart::merged`].
+    pub(crate) merged: Arc<Mutex<Option<(i64, Merge)>>>,
 }
 
 impl Visitor {
@@ -130,6 +132,7 @@ impl Middleware for Visitors {
             currency,
             login,
             made: Arc::default(),
+            merged: Arc::default(),
         };
         let _ = slot().await.set(visitor.clone());
 

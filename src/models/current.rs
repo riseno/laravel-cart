@@ -1,7 +1,10 @@
 //! `Cart::current()`, and merging a guest's cart into their user's on login.
 
+use std::sync::PoisonError;
+
 use laravel::db::Json;
 use laravel::model::update;
+use serde::Serialize;
 
 use super::cart::{MOST_LINES, default_currency, found};
 use crate::http::{TOKEN, Visitor, guest_key};
@@ -23,7 +26,8 @@ impl Cart {
     /// `inventory`, the guest's holds are given back and the lines lowered to the stock left,
     /// newest first. A merge that fails is logged at `warn` and tried again on the next request.
     /// With `organization`, each shop's guest cart is merged on the user's first call there: the
-    /// session keeps the guest's token until no shop has a cart of it.
+    /// session keeps the guest's token until no shop has a cart of it. [`Cart::merged`] says what
+    /// the merge changed, to tell the customer.
     ///
     /// ```no_run
     /// use laravel::http::Json;
@@ -64,16 +68,27 @@ impl Cart {
         if cart.id == 0 {
             cart.currency = currency;
         }
-        if let Some(guest) = guest
-            && let Err(error) = cart.merge(guest.id).await
-        {
-            tracing::warn!(
-                cart = cart.id,
-                guest = guest.id,
-                %error,
-                "the guest's cart wasn't merged into their user's: it's kept, to merge on their next request"
-            );
-        } else if let Some(token) = token
+        if let Some(guest) = guest {
+            match cart.merge(guest.id).await {
+                Ok(merge) => {
+                    *visitor
+                        .merged
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) =
+                        merge.map(|merge| (cart.id, merge));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        cart = cart.id,
+                        guest = guest.id,
+                        %error,
+                        "the guest's cart wasn't merged into their user's: it's kept, to merge on their next request"
+                    );
+                    return Ok(cart);
+                }
+            }
+        }
+        if let Some(token) = token
             && !open_anywhere(&token).await?
         {
             visitor.session.forget(TOKEN);
@@ -81,9 +96,33 @@ impl Cart {
         Ok(cart)
     }
 
+    /// What merging a guest's cart into this one changed, for the request whose
+    /// [`Cart::current`] merged it, else `None`: the lines lowered to the stock left and the
+    /// lines dropped, so the app can tell the customer.
+    ///
+    /// ```no_run
+    /// use laravel_cart::prelude::*;
+    ///
+    /// async fn show() -> laravel::Result<String> {
+    ///     let cart = Cart::current().await?;
+    ///     let dropped = cart.merged().await.map_or(0, |merge| merge.dropped.len());
+    ///     Ok(format!("{} items; {dropped} from before you logged in didn't fit", cart.count()))
+    /// }
+    /// ```
+    pub async fn merged(&self) -> Option<Merge> {
+        let visitor = Visitor::current().await?;
+        let merged = visitor
+            .merged
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (cart, merge) = merged.as_ref()?;
+        (*cart == self.id).then(|| merge.clone())
+    }
+
     /// Moves guest cart `guest`'s lines into this cart and deletes it, in this cart's change, so
-    /// two servers merging at once merge once: the second locks no guest row and merges nothing.
-    async fn merge(&mut self, guest: i64) -> laravel::Result<()> {
+    /// two servers merging at once merge once: the second locks no guest row and merges nothing,
+    /// `None`.
+    async fn merge(&mut self, guest: i64) -> laravel::Result<Option<Merge>> {
         let organization_id = current_organization();
         self.change(move |cart_id| async move {
             let row = |id: i64| Cart::id.eq(id) & Cart::organization_id.eq(organization_id);
@@ -93,7 +132,7 @@ impl Cart {
             })
             .await?;
             if !found(locked, Cart::query().filter(open)).await? {
-                return Ok(());
+                return Ok(None);
             }
             let find = |id: i64| Cart::query().filter(row(id)).first();
             let (Some(guest), Some(mut mine)) = (find(guest).await?, find(cart_id).await?) else {
@@ -121,12 +160,14 @@ impl Cart {
 
             // Oldest first, so past the limit it's the guest's newest lines that are dropped.
             let mut room = MOST_LINES.saturating_sub(mine_lines.len() as u64);
+            let mut merge = Merge::default();
             for mut line in guest_lines {
                 if line.unit_price.currency != currency {
                     let found =
                         Buyables::find(&line.buyable_type, &line.buyable_id, currency).await?;
                     let Some(found) = found else {
                         tracing::info!(cart = cart_id, line = line.id, "the merge dropped a guest's line whose buyable is gone");
+                        merge.dropped.push(line);
                         continue;
                     };
                     line.unit_price = found.price;
@@ -147,6 +188,7 @@ impl Cart {
                     Some(mine) => (mine.id, mine.quantity.max(line.quantity), &line),
                     None if room == 0 => {
                         tracing::info!(cart = cart_id, line = line.id, "the merge dropped a guest's line past the cart's {MOST_LINES} lines");
+                        merge.dropped.push(line);
                         continue;
                     }
                     None => {
@@ -167,12 +209,38 @@ impl Cart {
                 .await?;
             }
 
-            integrations::merged(&guest, &mut mine).await?;
+            merge.lowered = integrations::merged(&guest, &mut mine).await?;
             Cart::query().filter(row(guest.id)).delete().await?;
-            Ok(())
+            Ok(Some(merge))
         })
         .await
     }
+}
+
+/// What merging a guest's cart into their user's on login changed: [`Cart::merged`].
+#[derive(Clone, Debug, Default, Serialize)]
+#[non_exhaustive]
+pub struct Merge {
+    /// With `inventory`, the lines lowered to the stock left, newest first: one lowered to 0 is
+    /// taken out of the cart.
+    pub lowered: Vec<Lowered>,
+    /// The guest's lines not merged: past the cart's 250 lines, or in another currency with
+    /// their buyable gone.
+    pub dropped: Vec<CartLine>,
+}
+
+/// A line a merge lowered to the stock left: [`Merge::lowered`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Lowered {
+    /// The line's id.
+    pub line: i64,
+    /// The line's title.
+    pub title: String,
+    /// Its quantity before the merge lowered it.
+    pub from: i64,
+    /// Its quantity after: 0 when it was taken out.
+    pub to: i64,
 }
 
 /// Whether guest token `token` has an open cart in any organization: the session keeps it until
