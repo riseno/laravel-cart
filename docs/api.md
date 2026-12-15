@@ -186,7 +186,7 @@ With `discount`:
 
 | Call | |
 | --- | --- |
-| `cart.apply_code(code) -> Pricing` | saved, in capitals, once laravel-discount says the cart can have it; its errors otherwise |
+| `cart.apply_code(code) -> Pricing` | saved, in capitals, once laravel-discount says the cart can have it, taking off the codes in `pricing.displaced()`; its errors otherwise |
 | `cart.remove_code(code) -> ()` | in any case |
 | `cart.pricing() -> Pricing` | the codes and the automatic discounts; it reserves nothing |
 | `Basket::from(&cart)` | the cart as laravel-discount reads it: lines by SKU with their tags, the codes and the user |

@@ -286,7 +286,10 @@ use laravel_discount::DiscountError;
 # async fn example() -> laravel::Result<()> {
 let mut cart = Cart::current().await?;
 match cart.apply_code("summer10").await {                 // saved once it applies, in capitals
-    Ok(pricing) => println!("{} off, {} to pay", pricing.discount, pricing.total),
+    Ok(pricing) => {
+        println!("{} off, {} to pay", pricing.discount, pricing.total);
+        for code in pricing.displaced() { /* "SUMMER10 removed": it doesn't combine with this one */ }
+    }
     Err(error) if error.is_code_not_found() => { /* say there's no such code */ }
     Err(error) => return Err(error),                      // Expired, UsedUp, DoesntCombine, ..
 }
@@ -299,7 +302,8 @@ for rejected in &pricing.rejected { /* a code that doesn't apply any more, and w
 ```
 
 - A code is saved only once laravel-discount says the cart can have it; a refused one saves
-  nothing. A cart has at most 10 codes.
+  nothing. The codes it doesn't combine with are taken off the cart, and named in
+  `pricing.displaced()`. A cart has at most 10 codes.
 - `pricing()` reads; it reserves nothing. A code that stops applying stays on the cart, in
   `pricing.rejected`, until checkout takes it off and refuses with its error, so the customer sees
   the price without it first.

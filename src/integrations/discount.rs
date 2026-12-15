@@ -65,7 +65,7 @@ impl Cart {
 
     /// Enters `code`, in any case, and saves it once laravel-discount says the cart can have
     /// it: to the cart's pricing with it. A code the cart has already changes nothing. The codes
-    /// it took the place of are in `pricing.displaced()`, and stay in `cart.codes` as rejected.
+    /// it took the place of are in `pricing.displaced()`, and are taken off the cart.
     ///
     /// ```no_run
     /// use laravel_cart::prelude::*;
@@ -74,7 +74,12 @@ impl Cart {
     /// # async fn example() -> laravel::Result<()> {
     /// let mut cart = Cart::for_user(42).await?;
     /// match cart.apply_code("summer10").await {
-    ///     Ok(pricing) => println!("{} off", pricing.discount),
+    ///     Ok(pricing) => {
+    ///         println!("{} off", pricing.discount);
+    ///         for code in pricing.displaced() {
+    ///             println!("{code} removed");
+    ///         }
+    ///     }
     ///     Err(error) if error.is_code_not_found() => { /* say there's no such code */ }
     ///     Err(error) => return Err(error),
     /// }
@@ -91,11 +96,13 @@ impl Cart {
         registered()?;
         let pricing = Discount::apply(code, &*self).await?;
         let (organization_id, code) = (current_organization(), normalize(code));
+        let displaced = pricing.displaced().to_vec();
         self.change(move |id| async move {
             let mut codes = saved_codes(id, organization_id).await?;
             if codes.contains(&code) {
                 return Ok(());
             }
+            codes.retain(|kept| !displaced.contains(kept));
             if codes.len() >= MOST_CODES {
                 return Err(Error::invalid(
                     format!("You can't enter more than {MOST_CODES} codes."),

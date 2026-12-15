@@ -163,3 +163,22 @@ async fn a_cart_has_ten_codes_at_most() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_code_takes_the_codes_it_displaces_off_the_cart() {
+    let cluster = shop(1).await;
+    cluster
+        .on(0, async || {
+            Discount::code("SUMMER10").percent(10).await.unwrap();
+            Discount::code("TENOFF").percent(20).await.unwrap();
+            let mut cart = cart().await;
+            cart.apply_code("SUMMER10").await.unwrap();
+
+            let pricing = cart.apply_code("TENOFF").await.unwrap();
+            assert_eq!(pricing.displaced(), ["SUMMER10"]);
+            assert_eq!(cart.codes.0, ["TENOFF"]);
+            assert_eq!(saved_codes().await, ["TENOFF"]);
+            assert!(cart.pricing().await.unwrap().rejected.is_empty());
+        })
+        .await;
+}

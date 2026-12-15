@@ -21,8 +21,8 @@ The first version.
 - `cart:prune`, scheduled hourly, deletes the carts kept past `CART_KEEP_DAYS`.
 - `Item` and `cart.assert_has(..)` and the other assertions, for an app's tests.
 - `inventory`: a cart holds its variants' stock, and a merge lowers a line to the stock left.
-- `discount`: `cart.apply_code`, `remove_code` and `pricing`; checkout takes off a code that stops
-  applying.
+- `discount`: `cart.apply_code`, which takes off the codes it displaces, `remove_code` and
+  `pricing`; checkout takes off a code that stops applying.
 - `shipping`: `cart.ship_to`, `address`, `shipping_options` and `choose_shipping`; checkout
   refuses an address with no option chosen.
 - `organization`: each organization's carts are its own.
