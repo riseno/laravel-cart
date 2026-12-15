@@ -10,8 +10,8 @@ use crate::PriceChange;
 ///
 /// The package's async calls return a `laravel::Error` that carries it. Returned from a handler
 /// with `?`, a line that isn't in the cart answers `404`, a closed cart or a changed price `409`,
-/// an empty cart, a shipping address or option to give or a quantity that's wrong `422`, and a setting
-/// that's wrong `500`. A request that expects JSON, refused with a 4xx, gets
+/// an empty cart, a shipping address or option to give or a quantity that's wrong `422`, and a
+/// setting that's wrong `500`. A request that expects JSON, refused with a 4xx, gets
 /// `{"message": .., "error": .., ..}`: the plain message, the code, and the error's fields, even
 /// with `APP_DEBUG` off; the developer's message is logged at `debug`. [`CartError`] checks which
 /// it is, and [`Error::from_laravel`] gets it back to match on its fields:
