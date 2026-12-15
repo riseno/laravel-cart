@@ -1,6 +1,6 @@
 use laravel::db::{self, Json};
 use laravel::model::update;
-use laravel_currency::Money;
+use laravel_currency::{Currency, Money};
 use serde::Serialize;
 
 use super::cart::{ATTEMPTS, found};
@@ -124,8 +124,9 @@ impl Cart {
         Ok(self.priced().await?.totals)
     }
 
-    /// Finds each line's buyable again, in the cart's currency, and saves its price, title, SKU,
-    /// tags and weight: awaited, it's the lines whose price moved, as checkout refuses them.
+    /// Finds each saved line's buyable again, in the cart's currency, and saves its price, title,
+    /// SKU, tags and weight: awaited, it's the lines whose price moved, as checkout refuses them.
+    /// It reads the lines as they're saved, so one merged in on another server is repriced too.
     ///
     /// ```no_run
     /// use laravel_cart::prelude::*;
@@ -143,48 +144,12 @@ impl Cart {
     /// [`Error::UnknownBuyable`] for a kind no provider registered; [`Error::Money`] for a price in
     /// another currency; and [`Error::Closed`] for a checked-out cart.
     pub async fn reprice(&mut self) -> laravel::Result<Vec<PriceChange>> {
-        let mut found = Vec::with_capacity(self.lines.len());
-        let mut changes = Vec::new();
-        for line in self.lines.iter() {
-            let snapshot = Buyables::find(&line.buyable_type, &line.buyable_id, self.currency)
-                .await?
-                .ok_or_else(|| Error::Unavailable {
-                    line: line.id,
-                    title: line.title.clone(),
-                })?;
-            if snapshot.price != line.unit_price {
-                changes.push(PriceChange {
-                    line: line.id,
-                    title: snapshot.title.clone(),
-                    was: line.unit_price,
-                    now: snapshot.price,
-                });
-            }
-            found.push((line.id, snapshot));
+        if self.id == 0 {
+            return Ok(Vec::new());
         }
-        if found.is_empty() {
-            return Ok(changes);
-        }
-        let (cart_id, organization_id) = (self.id, current_organization());
-        self.change(move || async move {
-            for (line, snapshot) in found {
-                update!(CartLine::query().filter(
-                    CartLine::id.eq(line)
-                        & CartLine::cart_id.eq(cart_id)
-                        & CartLine::organization_id.eq(organization_id)
-                ) {
-                    unit_price: snapshot.price,
-                    title: &snapshot.title,
-                    sku: &snapshot.sku,
-                    tags: Json(snapshot.tags.clone()),
-                    weight_grams: snapshot.weight_grams,
-                })
-                .await?;
-            }
-            Ok(())
-        })
-        .await?;
-        Ok(changes)
+        let (id, currency) = (self.id, self.currency);
+        self.change(move || async move { Self::reprice_saved(id, currency).await })
+            .await
     }
 
     /// Checks the cart out: in one transaction, it closes the cart, prices and quotes it once
@@ -206,12 +171,13 @@ impl Cart {
     ///
     /// # Errors
     ///
-    /// [`Error::Empty`] for a cart with no lines; [`Error::PricesChanged`] when a line's price
-    /// moved, with the new prices saved, so check out again; [`Error::Unavailable`] for a buyable
-    /// gone from the catalogue; with `discount`, laravel-discount's error of a code that doesn't
-    /// apply any more, which is taken off; with `shipping`, laravel-shipping-calculator's
-    /// `OptionGone` when the chosen option isn't offered now; [`Error::Closed`] for a cart checked
-    /// out already, such as on another server; and `f`'s.
+    /// [`Error::Empty`] for a cart with no lines; [`Error::PricesChanged`] when a saved line's
+    /// price moved, such as one merged in on another server, with the new prices saved, so check
+    /// out again; [`Error::Unavailable`] for a buyable gone from the catalogue; with `discount`,
+    /// laravel-discount's error of a code that doesn't apply any more, which is taken off; with
+    /// `shipping`, [`Error::ShippingNotChosen`] for an address with no option chosen, and
+    /// laravel-shipping-calculator's `OptionGone` when the chosen option isn't offered now;
+    /// [`Error::Closed`] for a cart checked out already, such as on another server; and `f`'s.
     pub async fn checkout<T, F>(&mut self, f: F) -> laravel::Result<T>
     where
         F: AsyncFnOnce(Checkout) -> laravel::Result<T> + Clone,
@@ -219,13 +185,9 @@ impl Cart {
         if self.is_empty() {
             return Err(Error::Empty.into());
         }
-        let changes = self.reprice().await?;
-        if !changes.is_empty() {
-            return Err(Error::PricesChanged { changes }.into());
-        }
-        #[cfg(feature = "discount")]
-        self.refuse_rejected_codes().await?;
         let id = self.id;
+        // A refusal that saved new prices or took codes off commits them, so the transaction
+        // gives it as its value.
         let (cart, value) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
             let organization_id = current_organization();
             let open = || {
@@ -245,9 +207,32 @@ impl Cart {
                 .first()
                 .await?
                 .ok_or(Error::Closed)?;
+            let changes = Self::reprice_saved(id, cart.currency).await?;
             cart.load_lines().await?;
+            if !changes.is_empty() {
+                return Ok((cart, Err(Error::PricesChanged { changes }.into())));
+            }
             if cart.is_empty() {
                 return Err(Error::Empty.into());
+            }
+            #[cfg(feature = "discount")]
+            {
+                let rejected = cart.pricing().await?.rejected;
+                if let Some(first) = rejected.first() {
+                    let refused = first.error.clone().into();
+                    cart.codes
+                        .0
+                        .retain(|code| rejected.iter().all(|gone| gone.code != *code));
+                    update!(Self::query().filter(open()) {
+                        codes: Json(cart.codes.0.clone()),
+                    })
+                    .await?;
+                    return Ok((cart, Err(refused)));
+                }
+            }
+            #[cfg(feature = "shipping")]
+            if cart.shipping_address.is_some() && cart.shipping_option.is_none() {
+                return Err(Error::ShippingNotChosen.into());
             }
             integrations::lines_changed(&cart).await?;
             let now = laravel::now();
@@ -267,11 +252,52 @@ impl Cart {
                 .into());
             }
             let value = f(checkout).await?;
-            Ok((cart, value))
+            Ok((cart, Ok(value)))
         })
         .await?;
         *self = cart;
-        Ok(value)
+        value
+    }
+
+    /// Finds the buyable of each of cart `id`'s saved lines again, in `currency`, and saves its
+    /// price, title, SKU, tags and weight: the lines whose price moved. It runs in its callers'
+    /// transaction, so a buyable gone rolls back what it saved. It reads the saved lines, not a
+    /// copy's, so a line merged or added on another server is repriced too.
+    async fn reprice_saved(id: i64, currency: Currency) -> laravel::Result<Vec<PriceChange>> {
+        let organization_id = current_organization();
+        let saved =
+            move || CartLine::cart_id.eq(id) & CartLine::organization_id.eq(organization_id);
+        let lines = CartLine::query()
+            .filter(saved())
+            .order_by(CartLine::id.asc())
+            .get()
+            .await?;
+        let mut changes = Vec::new();
+        for line in lines {
+            let snapshot = Buyables::find(&line.buyable_type, &line.buyable_id, currency)
+                .await?
+                .ok_or_else(|| Error::Unavailable {
+                    line: line.id,
+                    title: line.title.clone(),
+                })?;
+            if snapshot.price != line.unit_price {
+                changes.push(PriceChange {
+                    line: line.id,
+                    title: snapshot.title.clone(),
+                    was: line.unit_price,
+                    now: snapshot.price,
+                });
+            }
+            update!(CartLine::query().filter(CartLine::id.eq(line.id) & saved()) {
+                unit_price: snapshot.price,
+                title: &snapshot.title,
+                sku: &snapshot.sku,
+                tags: Json(snapshot.tags),
+                weight_grams: snapshot.weight_grams,
+            })
+            .await?;
+        }
+        Ok(changes)
     }
 
     /// The cart priced and quoted as it is now: the [`Checkout`] it would check out as.
@@ -306,19 +332,6 @@ impl Cart {
             #[cfg(feature = "shipping")]
             shipping,
         })
-    }
-
-    /// Takes off the codes laravel-discount rejects now, and refuses with the first's error.
-    #[cfg(feature = "discount")]
-    async fn refuse_rejected_codes(&mut self) -> laravel::Result<()> {
-        let rejected = self.pricing().await?.rejected;
-        let Some(first) = rejected.first() else {
-            return Ok(());
-        };
-        for rejected in &rejected {
-            self.remove_code(&rejected.code).await?;
-        }
-        Err(first.error.clone().into())
     }
 }
 

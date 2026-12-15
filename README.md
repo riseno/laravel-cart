@@ -338,7 +338,8 @@ println!("{} to pay", cart.totals().await?.total);        // with the option's p
 - `shipping_options()` without an address is `Invalid` ("Add a shipping address first."), and
   without a line too ("Add an item to your cart first.").
 - With `discount`, a free shipping code ships free.
-- Checkout quotes again, and is refused with `OptionGone` when the chosen option isn't offered now.
+- Checkout quotes again, and is refused with `OptionGone` when the chosen option isn't offered now,
+  and with `ShippingNotChosen` for an address with no option chosen.
 
 ## Hand it all to the order
 

@@ -10,11 +10,11 @@ use crate::PriceChange;
 ///
 /// The package's async calls return a `laravel::Error` that carries it. Returned from a handler
 /// with `?`, a line that isn't in the cart answers `404`, a closed cart or a changed price `409`,
-/// an empty cart or a quantity that's wrong `422`, and a setting that's wrong `500`. A request
-/// that expects JSON, refused with a 4xx, gets `{"message": .., "error": .., ..}`: the plain
-/// message, the code, and the error's fields, even with `APP_DEBUG` off; the developer's message
-/// is logged at `debug`. [`CartError`] checks which it is, and [`Error::from_laravel`] gets it
-/// back to match on its fields:
+/// an empty cart, a shipping option to choose or a quantity that's wrong `422`, and a setting
+/// that's wrong `500`. A request that expects JSON, refused with a 4xx, gets
+/// `{"message": .., "error": .., ..}`: the plain message, the code, and the error's fields, even
+/// with `APP_DEBUG` off; the developer's message is logged at `debug`. [`CartError`] checks which
+/// it is, and [`Error::from_laravel`] gets it back to match on its fields:
 ///
 /// ```no_run
 /// use laravel_cart::prelude::*;
@@ -71,6 +71,14 @@ pub enum Error {
     #[error("{title} is no longer in the catalogue: remove its line with cart.remove({line})")]
     #[status(409)]
     Unavailable { line: i64, title: String },
+
+    /// The cart has a shipping address but no option chosen, or the one chosen was cleared by a
+    /// new address.
+    #[error(
+        "The cart has a shipping address but no shipping option: choose one with cart.choose_shipping(id) from cart.shipping_options()"
+    )]
+    #[status(422)]
+    ShippingNotChosen,
 
     /// A line's buyable is of a kind no provider registered, so its price can't be checked.
     #[error(
@@ -155,6 +163,7 @@ impl Error {
                 "Some prices in your cart have changed. Please check them and try again.".to_owned()
             }
             Self::Unavailable { title, .. } => format!("{title} is no longer available."),
+            Self::ShippingNotChosen => "Choose how to ship your order.".to_owned(),
             Self::UnknownBuyable { .. } => "Your cart can't be checked right now.".to_owned(),
             Self::Config { .. } => "The cart isn't set up yet.".to_owned(),
             Self::Invalid { reason, .. } => reason.clone(),
@@ -263,6 +272,7 @@ checks! {
     is_empty => Empty,
     is_prices_changed => PricesChanged,
     is_line_unavailable => Unavailable,
+    is_shipping_not_chosen => ShippingNotChosen,
     is_unknown_buyable => UnknownBuyable,
     is_invalid_input => Invalid,
     is_misconfigured => Config,
@@ -313,6 +323,10 @@ mod tests {
             }
             .body(),
             json!({ "message": "Shirt is no longer available.", "error": "line_unavailable", "line": 3, "title": "Shirt" })
+        );
+        assert_eq!(
+            Error::ShippingNotChosen.body(),
+            json!({ "message": "Choose how to ship your order.", "error": "shipping_not_chosen" })
         );
         assert_eq!(
             Error::invalid(

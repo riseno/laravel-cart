@@ -11,9 +11,10 @@ The first version.
   transaction, with the lines, the units and the subtotal read from the cart in memory.
 - The `Buyable` trait, so a cart holds any of an app's products, registered with
   `CartServiceProvider::new().buyable::<B>()`.
-- A line keeps the price it was added at; `cart.reprice()` finds each buyable again, and
-  `cart.checkout(..)` refuses a changed price or a buyable that's gone, then closes the cart once
-  however many servers check it out, and hands it to the closure that makes the order.
+- A line keeps the price it was added at, zero or more; `cart.reprice()` finds each buyable
+  again, and `cart.checkout(..)` refuses a changed price or a buyable that's gone, of the lines as
+  they're saved, then closes the cart once however many servers check it out, and hands it to the
+  closure that makes the order.
 - `cart.totals()`: the subtotal, the discount, the shipping and the total.
 - Refusals that say what to do next, checked with `is_closed()` and the rest, answering 404, 409
   or 422 with a JSON body a client can show.
@@ -22,7 +23,8 @@ The first version.
 - `inventory`: a cart holds its variants' stock, and a merge lowers a line to the stock left.
 - `discount`: `cart.apply_code`, `remove_code` and `pricing`; checkout takes off a code that stops
   applying.
-- `shipping`: `cart.ship_to`, `address`, `shipping_options` and `choose_shipping`.
+- `shipping`: `cart.ship_to`, `address`, `shipping_options` and `choose_shipping`; checkout
+  refuses an address with no option chosen.
 - `organization`: each organization's carts are its own.
 
 Not in this version: tax, named carts and wishlists, events, and carts for API clients, found by a

@@ -58,7 +58,7 @@ pub trait Buyable: Send + Sync + Sized + 'static {
     }
 
     /// What one costs in `currency`, the cart's: a price in another currency is refused with
-    /// [`Error::Money`].
+    /// [`Error::Money`], and one below zero with [`Error::Invalid`].
     fn price(&self, currency: Currency) -> impl Future<Output = laravel::Result<Money>> + Send;
 
     /// The buyable with `id`, or `None` when it's gone from the catalogue: how a cart checks the
@@ -96,6 +96,17 @@ impl Snapshot {
                 expected: currency,
                 found: price.currency,
             })
+            .into());
+        }
+        if price.is_negative() {
+            return Err(Error::invalid(
+                "This item can't be bought right now.",
+                format!(
+                    "{} {} has a price below zero, {price}: Buyable::price must give zero or more",
+                    B::KIND,
+                    buyable.buyable_id()
+                ),
+            )
             .into());
         }
         Ok(Self {

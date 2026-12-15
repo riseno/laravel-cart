@@ -139,8 +139,9 @@ pub trait Buyable: Send + Sync + Sized + 'static {
 }
 ```
 
-A price in another currency than the cart's is `Money`. A kind not registered with
-`.buyable::<B>()` is `UnknownBuyable`.
+A price in another currency than the cart's is `Money`, and one below zero is `Invalid` ("This
+item can't be bought right now."). A kind not registered with `.buyable::<B>()` is
+`UnknownBuyable`.
 
 ## Totals, prices and checkout
 
@@ -150,12 +151,14 @@ A price in another currency than the cart's is `Money`. A kind not registered wi
 | `PriceChange` | `line`, `title`, `was`, `now`. `Serialize`. |
 | `Checkout` | `cart` (closed, with its lines), `totals`; with `discount`, `pricing`; with `shipping`, `shipment: Option<Shipment>` and `shipping: Option<ShippingOption>`. |
 
-`checkout` checks, in order: the cart has lines (`Empty`); each buyable is there (`Unavailable`)
-and at the line's price (`PricesChanged`, with the new prices saved); with `discount`, each code
-still applies (its error, and the code taken off). Then in one transaction, tried again on a
-deadlock, it closes the cart where it's still open (`Closed`), holds its stock again with
-`inventory`, prices it, quotes the chosen option again with `shipping` (`OptionGone`), and calls
-the closure. An error from the closure rolls it all back.
+`checkout` works in one transaction, tried again on a deadlock, on the cart as it's saved, so a
+line merged in on another server is checked too. It checks, in order: the cart is still open
+(`Closed`); each line's buyable is there (`Unavailable`) and at the line's price (`PricesChanged`,
+with the new prices saved); the cart has lines (`Empty`); with `discount`, each code still applies
+(its error, and the code taken off); with `shipping`, an address has an option chosen
+(`ShippingNotChosen`). Then it holds its stock again with `inventory`, closes the cart, prices
+it, quotes the chosen option again with `shipping` (`OptionGone`), and calls the closure. An
+error from the closure rolls it all back.
 
 ## Stock
 
@@ -213,6 +216,8 @@ With `shipping`:
   without a line ("Add an item to your cart first.").
 - A change to the lines can make the chosen option gone: `totals()` then has no shipping, and
   checkout is `OptionGone`.
+- A cart with an address checks out only with an option chosen: `ShippingNotChosen` otherwise,
+  such as after a new `ship_to`.
 
 ## Organizations
 
@@ -257,6 +262,7 @@ developer and says what to do; `message()` is for the customer; `code()` is the 
 | `Empty` | `is_empty` | 422 | Your cart is empty. | Add a line before checkout |
 | `PricesChanged { changes }` | `is_prices_changed` | 409 | Some prices in your cart have changed. Please check them and try again. | Show the new prices, saved already, and check out again |
 | `Unavailable { line, title }` | `is_line_unavailable` | 409 | Shirt is no longer available. | Remove the line with `cart.remove(line)` |
+| `ShippingNotChosen` | `is_shipping_not_chosen` | 422 | Choose how to ship your order. | Choose an option with `cart.choose_shipping(id)` |
 | `UnknownBuyable { kind }` | `is_unknown_buyable` | 500 | Your cart can't be checked right now. | Register the kind with `.buyable::<YourType>()` |
 | `Invalid { reason, message }` | `is_invalid_input` | 422 | the reason, such as "A quantity must be at least 1." | Give the argument the message names |
 | `Config { setting, message }` | `is_misconfigured` | 500 | The cart isn't set up yet. | Fix the provider or the setting it names |
