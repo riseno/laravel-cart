@@ -7,7 +7,7 @@ that hands the cart to your order once, changed safely from many servers at once
 ## At a glance
 
 ```toml
-laravel-cart = "0.1"   # features: inventory, discount, shipping, organization
+laravel-cart = "0.2"   # features: inventory, discount, shipping, organization
 ```
 
 ```rust,no_run
@@ -66,14 +66,18 @@ Every type, method, error, setting and table is in the [reference](docs/api.md).
 
 ```toml
 [dependencies]
-laravel-cart = "0.1"
+laravel-cart = "0.2"
 # with stock, codes, shipping or shops: features = ["inventory", "discount", "shipping", "organization"]
-laravel-currency = "0.1"               # CurrencyServiceProvider, the visitor's currency (0.1.1)
-laravel-inventory = "0.1"              # with `inventory`: InventoryServiceProvider, Variant (0.1.0)
-laravel-discount = "0.1"               # with `discount`: DiscountServiceProvider, Discount (0.1.0)
-laravel-shipping-calculator = "0.1"    # with `shipping`: ShippingServiceProvider, Address (0.1.0)
-laravel-organization = "0.2"           # with `organization`: Organization (0.2.2)
+laravel-currency = "0.2"               # CurrencyServiceProvider, the visitor's currency
+laravel-inventory = "0.2"              # with `inventory`: InventoryServiceProvider, Variant
+laravel-discount = "0.2"               # with `discount`: DiscountServiceProvider, Discount
+laravel-shipping-calculator = "0.2"    # with `shipping`: ShippingServiceProvider, Address
+laravel-organization = "0.3"           # with `organization`: Organization
 ```
+
+laravel-cart 0.2 is for Laravel Rust 0.4; 0.1 is for Laravel Rust 0.3. Laravel Rust 0.4 gives the
+remember-me cookie no expiry date, so a user who signed in with it signs in again once their
+session expires, and their guest cart merges on that login as on any other.
 
 An app registers the siblings' providers and names their types, so each crate it uses is a direct
 dependency, at the version the cart uses (in brackets), so there's one of each. A feature turns on
@@ -90,7 +94,7 @@ Application::configure().with_providers(|providers| {
 ```
 
 Then `laravel migrate`: the package keeps two tables, `carts` and `cart_lines`. It needs
-Laravel Rust 0.3 with a database (SQLite, PostgreSQL or MySQL), sessions on the `web` routes, and
+Laravel Rust 0.4 with a database (SQLite, PostgreSQL or MySQL), sessions on the `web` routes, and
 the scheduler's cron entry, as old carts are deleted on a schedule the package registers itself:
 
 ```text

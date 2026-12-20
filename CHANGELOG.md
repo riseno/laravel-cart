@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+2026-12-20. Support for Laravel Rust 0.4.0, laravel-currency 0.2, laravel-discount 0.2,
+laravel-inventory 0.2, laravel-shipping-calculator 0.2 and laravel-organization 0.3. 0.1 is for
+Laravel Rust 0.3. No migrations and no public API changed.
+
+- Needs `laravel-rust` `=0.4.0`. No code changed to build on it.
+- Laravel Rust 0.4.0 gives the remember-me cookie no expiry date, so users who signed in with it
+  sign in again once their sessions expire.
+- The guest's cart still merges on the first `Cart::current()` of a request, not on 0.4's
+  `LoggedIn` event: the merge needs the request's session and runs for a login by any means,
+  `acting_as` and remember-me included.
+
 ## 0.1.0
 
 2026-12-15. The first version: shopping carts for Laravel Rust, a guest's by session and a user's

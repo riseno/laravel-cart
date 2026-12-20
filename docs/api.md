@@ -372,7 +372,7 @@ one line.
 
 ## Testing the crate
 
-Each test makes a database of its own. laravel-rust-database 0.3.0 builds only with a driver, so
+Each test makes a database of its own. laravel-rust-database 0.4.0 builds only with a driver, so
 every command names one.
 
 ```sh
