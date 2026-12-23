@@ -1,6 +1,6 @@
 [package]
 name = "laravel-cart"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Shopping carts for Laravel Rust: a guest's cart by session and a user's by login, merged once on login, safe on any number of servers, with stock holds, discount codes and shipping quotes from the shop's other packages."
@@ -33,12 +33,12 @@ organization = [
 ]
 
 [dependencies]
-laravel = { package = "laravel-rust", version = "=0.4.0", default-features = false, features = ["database"] }
-laravel-currency = "0.2"
-laravel-discount = { version = "0.2", optional = true }
-laravel-inventory = { version = "0.2", optional = true }
-laravel-organization = { version = "0.3", optional = true }
-laravel-shipping-calculator = { version = "0.2", optional = true }
+laravel = { package = "laravel-rust", version = "=0.5.0", default-features = false, features = ["database"] }
+laravel-currency = "0.3"
+laravel-discount = { version = "0.3", optional = true }
+laravel-inventory = { version = "0.3", optional = true }
+laravel-organization = { version = "0.5", optional = true }
+laravel-shipping-calculator = { version = "0.3", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -46,5 +46,5 @@ thiserror = "2"
 tracing = "0.1"
 
 [dev-dependencies]
-laravel = { package = "laravel-rust", version = "=0.4.0", default-features = false, features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "=0.5.0", default-features = false, features = ["database-sqlite"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

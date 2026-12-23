@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+Released on 2026-12-23.
+
+- Laravel Rust 0.5.0 support (`laravel-rust =0.5.0`), with laravel-currency 0.3 and, for the features, laravel-inventory 0.3, laravel-discount 0.3, laravel-shipping-calculator 0.3 and laravel-organization 0.5. 0.2 is for laravel-rust 0.4. No forced changes to the public API.
+- Writes outside a transaction, which Laravel 0.5 runs again after a dropped connection, are deletes (an old cart, a guest cart after its merge, a released stock row), so a repeat changes nothing; every other write runs in a transaction.
+
+Upgrading: no migrations.
+
 ## 0.2.0
 
 2026-12-20. Support for Laravel Rust 0.4.0, laravel-currency 0.2, laravel-discount 0.2,
