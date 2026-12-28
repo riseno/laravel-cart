@@ -43,11 +43,11 @@ CartServiceProvider::new()                       // migrations, the error render
 
   | Crate | Line | For |
   | --- | --- | --- |
-  | laravel-currency 0.1.1 | `laravel-currency = "0.1"` | `CurrencyServiceProvider`, `Rounding` |
-  | laravel-inventory 0.1.0 | `laravel-inventory = "0.1"` | `inventory` |
-  | laravel-discount 0.1.0 | `laravel-discount = "0.1"` | `discount` |
-  | laravel-shipping-calculator 0.1.0 | `laravel-shipping-calculator = "0.1"` | `shipping` |
-  | laravel-organization 0.2.2 | `laravel-organization = "0.2"` | `organization` |
+  | laravel-currency 0.4.0 | `laravel-currency = "0.4"` | `CurrencyServiceProvider`, `Rounding` |
+  | laravel-inventory 0.4.0 | `laravel-inventory = "0.4"` | `inventory` |
+  | laravel-discount 0.4.0 | `laravel-discount = "0.4"` | `discount` |
+  | laravel-shipping-calculator 0.4.0 | `laravel-shipping-calculator = "0.4"` | `shipping` |
+  | laravel-organization 0.6.0 | `laravel-organization = "0.6"` | `organization` |
 - `Item` and, with `inventory`, laravel-inventory's `Variant` are buyables already.
 - Without `.user::<U>()`, every visitor is a guest.
 - A call without the cart's provider is refused with `Config`: "CartServiceProvider isn't

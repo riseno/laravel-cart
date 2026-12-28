@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+Released on 2026-12-28.
+
+- Laravel Rust 0.7.0 support (`laravel-rust =0.7.0`), with laravel-currency 0.4 and, for the features, laravel-inventory 0.4, laravel-discount 0.4, laravel-shipping-calculator 0.4 and laravel-organization 0.6. 0.3 is for laravel-rust 0.5. No forced changes to the public API.
+
+Upgrading: no migrations.
+
 ## 0.3.0
 
 Released on 2026-12-23.
